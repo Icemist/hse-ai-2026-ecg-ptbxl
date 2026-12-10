@@ -1,0 +1,59 @@
+{
+  "source_commit": "f7e13ac6eb70b6cd4bbddce070cc559256dbb5c9",
+  "description": "Извлечены только сохранённые результаты участников; модели заново не обучались.",
+  "original_full_error_prediction_csv_available": false,
+  "not_full_predictions": true,
+  "precision_note": "CSV воспроизводят доступную точность сохранённых HTML-таблиц ноутбуков. Метрики и вероятности округлены авторами; скрытая полная точность не восстанавливалась.",
+  "sources": {
+    "baseline_summary.csv": {
+      "notebook": "ML_baseline.ipynb",
+      "cell_index": 6,
+      "cell_id": "51ae1542",
+      "source": "последняя сохранённая HTML-таблица, macro-метрики val/test",
+      "decimal_places": 4
+    },
+    "cnn_seeds.csv": {
+      "notebook": "ML_cnn.ipynb",
+      "cell_index": 10,
+      "cell_id": "39505124",
+      "decimal_places": 6
+    },
+    "learning_curve.csv": {
+      "notebook": "ML_cnn.ipynb",
+      "cell_index": 14,
+      "cell_id": "680dc7e8",
+      "decimal_places": 4
+    },
+    "error_confusion.csv": {
+      "notebook": "ML_error_analysis.ipynb",
+      "cell_index": 3,
+      "cell_id": "4ed0f569-7798-4bf4-9a9d-4a39d9df1a82",
+      "source": "сохранённый stream с точными целыми counts"
+    },
+    "error_metrics.csv": {
+      "notebook": "ML_error_analysis.ipynb",
+      "cell_index": 4,
+      "cell_id": "27dc9004-2ba3-45b9-8185-76e50b22a09f",
+      "decimal_places": 4
+    },
+    "worst_errors.csv": {
+      "notebook": "ML_error_analysis.ipynb",
+      "cell_index": 6,
+      "cell_id": "9ab98984-0b8c-497c-8c4c-fd9b6169fa5d",
+      "source": "шесть сохранённых HTML-таблиц по пять строк: FN/FP для MI,HYP,NORM; это только выбранные примеры, не полная тестовая выборка"
+    }
+  },
+  "id_mapping": {
+    "manifest": "reports/checkpoint3/augmentations/split_manifest.csv",
+    "manifest_sha256": "0585374c4de94416cd4674c9201e98870f989a5bee5bf65e4f2c2cb5e0e56e7a",
+    "method": "Строки manifest с split=test в исходном порядке, RangeIndex начинается с 0. test_row взят из исходного индекса сохранённой таблицы ошибок.",
+    "records_in_test": 2158,
+    "examples_checked": 30,
+    "all_five_true_labels_match_manifest": true
+  },
+  "notebook_sha256": {
+    "ML_baseline.ipynb": "38298347c0efc4a16dcb051c3fd30eba79e802a7a86e9e5f16d2dd0746e068e3",
+    "ML_cnn.ipynb": "34611a9f1a3f871598aecc06efb8e45cc378fb78f42ccc111dfd89b5b0bf678d",
+    "ML_error_analysis.ipynb": "ba2a7375da5ef2c63d521d2c0d9245c1486bd13b4f3b0f314c81d496408fbf6b"
+  }
+}
