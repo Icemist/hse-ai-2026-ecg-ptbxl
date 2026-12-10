@@ -1,0 +1,123 @@
+{
+  "base_branch": "UlyShel/1d-cnn",
+  "base_commit": "1d86ccb243c39cc5e5b1572b576f002b7ee7d623",
+  "seed": 42,
+  "modes": [
+    "none",
+    "noise",
+    "gain",
+    "wander",
+    "shift",
+    "all"
+  ],
+  "config": {
+    "epochs": 25,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "patience": 5
+  },
+  "parameters": {
+    "noise_reference_snr_db": 30.0,
+    "gain_factors": [
+      0.95,
+      1.05
+    ],
+    "wander_relative_amplitude": 0.1,
+    "wander_frequency_hz": 0.3,
+    "shift_samples": [
+      -10,
+      10
+    ],
+    "sample_rate": 100,
+    "lead_consistent": true,
+    "probability": 0.5,
+    "component_order": [
+      "noise",
+      "gain",
+      "wander",
+      "shift"
+    ]
+  },
+  "augmentation_probability": 0.5,
+  "selection_metric": "val macro ROC-AUC",
+  "threshold": 0.5,
+  "classes": [
+    "NORM",
+    "MI",
+    "STTC",
+    "CD",
+    "HYP"
+  ],
+  "leads": [
+    "I",
+    "II",
+    "III",
+    "AVR",
+    "AVL",
+    "AVF",
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6"
+  ],
+  "records": 21388,
+  "split_sizes": {
+    "train": 17084,
+    "test": 2158,
+    "val": 2146
+  },
+  "normalization": {
+    "mean": [
+      -0.0017468157457187772,
+      -0.0015212914440780878,
+      0.00022545679530594498,
+      0.0016165500273928046,
+      -0.000931914837565273,
+      -0.0006254729814827442,
+      0.00017762910283636302,
+      -0.0009517782600596547,
+      -0.001565066515468061,
+      -0.0013563089305534959,
+      -0.0007997739594429731,
+      -0.00242424919269979
+    ],
+    "std": [
+      0.16001024842262268,
+      0.15923011302947998,
+      0.15997256338596344,
+      0.13814811408519745,
+      0.13876746594905853,
+      0.13797806203365326,
+      0.23434922099113464,
+      0.33421674370765686,
+      0.3284692168235779,
+      0.29276394844055176,
+      0.27206951379776,
+      0.2809678316116333
+    ]
+  },
+  "dataset_metadata_sha256": "7600de9c1b27d181d850b3c6038a35d7c3ddb6bb33b702e3a20252a6859d216b",
+  "scp_sha256": "ad05b0b1fcae83bb1230755ad9cfc7c96f303feddc08a4a9ad5bdc9ca63bac8f",
+  "split_manifest_sha256": "e4d6d58b2c1e1f57c733cbbe3a138e274c5ef3720ea9b370fd5857da5aded852",
+  "source_sha256": {
+    "cnn.py": "68b166083a1fe9e066317fbaf3fb28b80d232ae7641040164712c9d528568959",
+    "training_augmentations.py": "208808c287e8f5485892097bc69bf25b1d356a90d2226ded146773c92b09cbe5",
+    "augmentations.py": "01f271f6dd9373bcde4c95e960538e9a567bf974fc02d23cced85e5257310a5d",
+    "baseline.py": "b2230a8109762883cb3db89cd77f357bd3380169a41f424515d67dfaedbd7492"
+  },
+  "environment": {
+    "python": "3.11.17",
+    "platform": "Windows",
+    "torch": "2.9.1+cu128",
+    "numpy": "2.4.6",
+    "pandas": "3.0.6",
+    "device": "cuda",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "threads": 4,
+    "deterministic_algorithms": true,
+    "allow_tf32": false
+  }
+}
