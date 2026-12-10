@@ -21,8 +21,10 @@ SEEDS = (42, 7, 2024)
 
 # ------------------------------------------------------------------ данные
 
-def load_signals(records: pd.DataFrame, data_dir: Path, cache: Path | None = None,
-                 verbose: bool = True) -> np.ndarray:
+
+def load_signals(
+    records: pd.DataFrame, data_dir: Path, cache: Path | None = None, verbose: bool = True
+) -> np.ndarray:
     """Сигналы (n, 1000, 12) в мВ и порядке отведений LEADS.
 
     Чтение 21 тыс. WFDB-файлов занимает минуты, поэтому результат кешируется в .npy.
@@ -50,8 +52,9 @@ def load_signals(records: pd.DataFrame, data_dir: Path, cache: Path | None = Non
     return signals
 
 
-def make_arrays(records: pd.DataFrame, data_dir: Path, cache: Path | None = None,
-                verbose: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+def make_arrays(
+    records: pd.DataFrame, data_dir: Path, cache: Path | None = None, verbose: bool = True
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     """X (n, 12, 1000) в формате свёртки, Y (n, 5), имена разбиений, статистики стандартизации.
 
     Стандартизация по среднему и std каждого отведения считается только на train.
@@ -72,6 +75,7 @@ def make_arrays(records: pd.DataFrame, data_dir: Path, cache: Path | None = None
 
 # ------------------------------------------------------------------ модель
 
+
 @dataclass(frozen=True)
 class TrainConfig:
     """Настройки для всех запусков"""
@@ -81,6 +85,9 @@ class TrainConfig:
     learning_rate: float = 1e-3
     weight_decay: float = 1e-4
     patience: int = 5
+
+
+DEFAULT_TRAIN_CONFIG = TrainConfig()
 
 
 def _conv_block(n_in: int, n_out: int, kernel: int) -> nn.Sequential:
@@ -108,7 +115,9 @@ class ECGNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.head(self.encoder(x))
 
+
 # ------------------------------------------------------------------ обучение и оценка
+
 
 def predict_array(model: nn.Module, X: np.ndarray, batch_size: int = 256) -> np.ndarray:
     """вероятности классов (n, 5) для сигналов (n, 12, 1000)"""
@@ -117,7 +126,7 @@ def predict_array(model: nn.Module, X: np.ndarray, batch_size: int = 256) -> np.
     outputs = []
     with torch.no_grad():
         for start in range(0, len(X), batch_size):
-            chunk = np.ascontiguousarray(X[start:start + batch_size])
+            chunk = np.ascontiguousarray(X[start : start + batch_size])
             outputs.append(torch.sigmoid(model(torch.from_numpy(chunk).to(device))).cpu().numpy())
     return np.concatenate(outputs).astype(np.float64)
 
@@ -127,9 +136,17 @@ def macro_metrics(y: np.ndarray, probabilities: np.ndarray) -> dict[str, float]:
     return calculate_metrics(y, probabilities)[["ROC-AUC", "AP", "F1"]].mean().to_dict()
 
 
-def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_val: np.ndarray,
-                config: TrainConfig = TrainConfig(), *, seed: int, fraction: float = 1.0,
-                device: str | None = None) -> tuple[nn.Module, pd.DataFrame, int]:
+def train_model(
+    X_train: np.ndarray,
+    Y_train: np.ndarray,
+    X_val: np.ndarray,
+    Y_val: np.ndarray,
+    config: TrainConfig = DEFAULT_TRAIN_CONFIG,
+    *,
+    seed: int,
+    fraction: float = 1.0,
+    device: str | None = None,
+) -> tuple[nn.Module, pd.DataFrame, int]:
     """обучает модель на случайной доле train, возвращает лучшее по val macro ROC-AUC состояние.
     доля train - первая перестановка из rng(seed)
     """
@@ -143,8 +160,9 @@ def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_v
     subset = rng.permutation(len(X_train))[:n_subset]
 
     model = ECGNet().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate,
-                                  weight_decay=config.weight_decay)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
+    )
     loss_fn = nn.BCEWithLogitsLoss()
 
     best = {"score": -np.inf, "epoch": 0, "state": None}
@@ -153,7 +171,7 @@ def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_v
         model.train()
         losses = []
         for start in range(0, n_subset, config.batch_size):
-            batch = subset[start:start + config.batch_size]
+            batch = subset[start : start + config.batch_size]
             if len(batch) < 2:  # BatchNorm требует больше одного примера
                 continue
             signals = torch.from_numpy(X_train[batch]).to(device)
