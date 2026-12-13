@@ -107,7 +107,7 @@ class Prediction(Base):
         lazy="selectin",  # Загружает связанные классы заранее, чтобы избежать лишних запросов к БД.
     )
 
-    def __repr__(self) -> str:  # pragma: no cover — вспомогательный метод для отладки
+    def __repr__(self) -> str:  # pragma: no cover - вспомогательный метод для отладки
         return f"Prediction(id={self.id}, model_version={self.model_version!r})"
 
 
@@ -147,5 +147,5 @@ class PredictionLabel(Base):
 
     prediction: Mapped[Prediction] = relationship(back_populates="label_links")
 
-    def __repr__(self) -> str:  # pragma: no cover — вспомогательный метод для отладки
+    def __repr__(self) -> str:  # pragma: no cover - вспомогательный метод для отладки
         return f"PredictionLabel(label={self.label!r}, probability={self.probability!r})"

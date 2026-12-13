@@ -100,3 +100,7 @@ class UserOut(BaseModel):
 
     id: int
     email: str
+
+
+class DeletedHistory(BaseModel):
+    deleted: int = Field(ge=0)
