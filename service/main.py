@@ -9,15 +9,22 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import numpy as np
-from fastapi import FastAPI, Request, Depends
-from sqlalchemy.orm import Session
+from fastapi import Depends, FastAPI, Request
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
+from sqlalchemy.orm import Session
 
+from ecg_ptbxl.baseline import (  # type: ignore[import-untyped]
+    CLASSES,
+    LEADS,
+    THRESHOLD,
+    load_model,
+    predict_signal,
+)
+from service.auth import auth_router, current_user
 from service.db import get_db
 from service.history import router as history_router
+from service.models import User
 from service.predictions import save_prediction
-
-from ecg_ptbxl.baseline import CLASSES, LEADS, THRESHOLD, load_model, predict_signal # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[1]
 LeadRow = Annotated[list[FiniteFloat], Field(min_length=12, max_length=12)]
@@ -59,6 +66,7 @@ def create_app(model_path: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="PTB-XL ECG classification", version="0.1.0", lifespan=lifespan)
     app.include_router(history_router)
+    app.include_router(auth_router)
 
     @app.get("/info", response_model=InfoResponse)
     def info(request: Request) -> InfoResponse:
@@ -75,9 +83,12 @@ def create_app(model_path: Path | None = None) -> FastAPI:
         )
 
     @app.post("/forward", response_model=ForwardResponse)
-    def forward(payload: ForwardRequest,
-                request: Request,
-                db: Session = Depends(get_db)) -> ForwardResponse:
+    def forward(
+        payload: ForwardRequest,
+        request: Request,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ) -> ForwardResponse:
         artifact = request.app.state.artifact
         probabilities = predict_signal(artifact, np.asarray(payload.signal, dtype=np.float64))
         response = ForwardResponse(
@@ -86,7 +97,13 @@ def create_app(model_path: Path | None = None) -> FastAPI:
             labels=[label for label, p in probabilities.items() if p >= THRESHOLD],
             threshold=THRESHOLD,
         )
-        save_prediction(db, response=response, request=payload, sampling_rate=payload.sampling_rate)
+        save_prediction(
+            db,
+            response=response,
+            request=payload,
+            sampling_rate=payload.sampling_rate,
+            user_id=user.id,
+        )
         return response
 
     return app
