@@ -1,5 +1,6 @@
 import os
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +18,13 @@ pwd = PasswordHash.recommended()
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="/token")
 
-SECRET = os.environ["JWT_SECRET"]
+
+def jwt_secret() -> str:
+    secret = os.environ.get("JWT_SECRET", "")
+    if len(secret.encode()) < 32:
+        raise RuntimeError("Set JWT_SECRET to at least 32 bytes before starting the API")
+    return secret
+
 
 auth_router = APIRouter(tags=["auth"])
 
@@ -25,8 +32,8 @@ auth_router = APIRouter(tags=["auth"])
 @auth_router.post("/register", response_model=UserOut, status_code=201)
 def register(
     payload: RegisterRequest,
-    db: Session = Depends(get_db),  # noqa: B008
-):
+    db: Annotated[Session, Depends(get_db)],
+) -> UserOut:
     user = User(
         email=payload.email,
         hashed_password=pwd.hash(payload.password),
@@ -43,10 +50,7 @@ def register(
             detail="User with this email already exists",
         ) from error
 
-    return {
-        "id": user.id,
-        "email": user.email,
-    }
+    return UserOut(id=user.id, email=user.email)
 
 
 def create_token(user_id: int) -> str:
@@ -57,32 +61,32 @@ def create_token(user_id: int) -> str:
         "exp": exp,
     }
 
-    return jwt.encode(payload, SECRET, algorithm="HS256")
+    return jwt.encode(payload, jwt_secret(), algorithm="HS256")
 
 
 def current_user(
-    token: str = Depends(oauth2),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
+    token: Annotated[str, Depends(oauth2)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> User:
     try:
-        payload = jwt.decode(token, SECRET, algorithms=["HS256"])
+        payload = jwt.decode(token, jwt_secret(), algorithms=["HS256"])
         user_id = int(payload["sub"])
     except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
-        raise HTTPException(401) from None
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"}) from None
 
     user = db.get(User, user_id)
 
     if user is None:
-        raise HTTPException(401)
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
 
     return user
 
 
 @auth_router.post("/token", response_model=TokenResponse)
 def login(
-    form: OAuth2PasswordRequestForm = Depends(),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
-):
+    form: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: Annotated[Session, Depends(get_db)],
+) -> TokenResponse:
     user = db.scalar(select(User).where(User.email == form.username))
 
     if not user or not pwd.verify(form.password, user.hashed_password):
@@ -93,7 +97,4 @@ def login(
 
     access_token = create_token(user.id)
 
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-    }
+    return TokenResponse(access_token=access_token, token_type="bearer")

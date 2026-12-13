@@ -9,11 +9,12 @@ from pathlib import Path
 
 import pytest
 
+# Separate key for tests, never a service credential.
+os.environ["JWT_SECRET"] = "test-only-key-for-ecg-api-at-least-32-bytes"
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-
-os.environ["JWT_SECRET"] = "test-jwt-secret-only-for-pytests"
 
 
 @pytest.fixture(scope="session", autouse=True)

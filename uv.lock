@@ -940,29 +940,36 @@ wheels = [
 name = "ecg-ptbxl"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "train"]
 dependencies = [
-    { name = "alembic" },
-    { name = "email-validator" },
-    { name = "fastapi" },
     { name = "matplotlib" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pwdlib", extra = ["argon2"] },
-    { name = "pydantic" },
-    { name = "pyjwt" },
-    { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "seaborn" },
-    { name = "sqlalchemy" },
-    { name = "torch" },
     { name = "tqdm" },
-    { name = "uvicorn" },
     { name = "wfdb" },
+]
+
+[package.optional-dependencies]
+service = [
+    { name = "alembic" },
+    { name = "email-validator" },
+    { name = "fastapi" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pwdlib", extra = ["argon2"] },
+    { name = "pydantic" },
+    { name = "pyjwt" },
+    { name = "python-multipart" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn" },
+]
+train = [
+    { name = "torch" },
 ]
 
 [package.dev-dependencies]
@@ -974,30 +981,34 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+train = [
+    { name = "torch" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.20.1" },
-    { name = "email-validator", specifier = ">=2.4.0" },
-    { name = "fastapi", specifier = ">=0.166.0" },
+    { name = "alembic", marker = "extra == 'service'", specifier = ">=1.20.1" },
+    { name = "email-validator", marker = "extra == 'service'", specifier = ">=2.4.0" },
+    { name = "fastapi", marker = "extra == 'service'", specifier = ">=0.166.0" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pandas", specifier = ">=2.2" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
-    { name = "pwdlib", extras = ["argon2"], specifier = ">=0.4.2" },
-    { name = "pydantic", specifier = ">=2,<3" },
-    { name = "pyjwt", specifier = ">=2.10" },
-    { name = "python-multipart", specifier = ">=0.0.34" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'service'", specifier = ">=3.3.10" },
+    { name = "pwdlib", extras = ["argon2"], marker = "extra == 'service'", specifier = ">=0.4.2" },
+    { name = "pydantic", marker = "extra == 'service'", specifier = ">=2,<3" },
+    { name = "pyjwt", marker = "extra == 'service'", specifier = ">=2.10" },
+    { name = "python-multipart", marker = "extra == 'service'", specifier = ">=0.0.34" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scikit-learn", specifier = ">=1.4" },
     { name = "scipy", specifier = ">=1.12" },
     { name = "seaborn", specifier = ">=0.13" },
-    { name = "sqlalchemy", specifier = ">=2.0" },
-    { name = "torch", specifier = "==2.9.1" },
+    { name = "sqlalchemy", marker = "extra == 'service'", specifier = ">=2.0" },
+    { name = "torch", marker = "extra == 'train'", specifier = "==2.9.1" },
     { name = "tqdm", specifier = ">=4.66" },
-    { name = "uvicorn", specifier = ">=0.56.0" },
+    { name = "uvicorn", marker = "extra == 'service'", specifier = ">=0.56.0" },
     { name = "wfdb", specifier = ">=4.1" },
 ]
+provides-extras = ["train", "service"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1008,6 +1019,7 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
 ]
+train = [{ name = "torch", specifier = "==2.9.1" }]
 
 [[package]]
 name = "email-validator"

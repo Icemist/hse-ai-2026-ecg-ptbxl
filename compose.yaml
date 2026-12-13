@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: ecg
+      POSTGRES_USER: ecg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ecg -d ecg"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: service
+    environment:
+      DATABASE_URL: postgresql+psycopg://ecg:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/ecg
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      MODEL_PATH: /models/baseline.pkl
+    volumes:
+      - type: bind
+        source: ${MODEL_FILE:-./models/baseline.pkl}
+        target: /models/baseline.pkl
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

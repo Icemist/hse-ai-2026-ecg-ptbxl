@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![Dataset](https://img.shields.io/badge/dataset-PTB--XL-c0392b)
 ![Task](https://img.shields.io/badge/task-multi--label_classification-2c3e50)
-![Status](https://img.shields.io/badge/status-checkpoint_3_review-f1c40f)
+![Status](https://img.shields.io/badge/status-checkpoint_4_review-f1c40f)
 ![CI](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
@@ -95,6 +95,43 @@
 Сводные таблицы и сохранённые примеры ошибок находятся в [reports/checkpoint3/final/](reports/checkpoint3/final/), подробные результаты аугментаций в [reports/checkpoint3/augmentations/](reports/checkpoint3/augmentations/). Исходные ноутбуки `ML_baseline.ipynb`, `ML_cnn.ipynb`, `ML_augmentation.ipynb` и `ML_error_analysis.ipynb` оставлены для сверки.
 
 По умолчанию общий ноутбук читает сохранённые результаты и не запускает обучение. Чтобы повторить исходные эксперименты, подготовьте данные и установите `RUN_TRAINING = True` в ноутбуке. Он запустит `scripts/run_checkpoint3.py`: скрипт создаст выполненные копии в `outputs/` и заново проведёт сравнение аугментаций. Сводные CSV в `reports/checkpoint3/final/` сохраняют исходный снимок; при повторном обучении ячейки ноутбука берут свежие результаты из `outputs/` и из обновлённого отчёта аугментаций.
+
+## Чекпоинт 4
+
+Сервис FastAPI принимает ЭКГ, возвращает прогноз логистической регрессии из ЧП3 и сохраняет его в личной истории пользователя. Используется файл `models/baseline.pkl`, который создаёт `notebooks/ML_baseline.ipynb`. В Git файл модели не хранится.
+
+Запуск API и PostgreSQL:
+
+```bash
+cp .env.example .env
+# Заполните JWT_SECRET и POSTGRES_PASSWORD в .env.
+# Для каждого значения: python -c "import secrets; print(secrets.token_urlsafe(32))"
+docker compose up --build -d --wait
+```
+
+Перед запуском подготовьте `models/baseline.pkl`. Контейнер API работает от пользователя с UID 10001, читает модель из тома только для чтения и выполняет миграции Alembic перед запуском. Данные PostgreSQL сохраняются в отдельном томе.
+
+Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs). Проверка готовности:
+
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/info
+curl http://localhost:8000/stats
+```
+
+Для `/forward`, просмотра и удаления истории нужен JWT. Полный пример с регистрацией, получением токена и отправкой ЭКГ, а также команды проверок и вклад участников: [docs/checkpoint4.md](docs/checkpoint4.md).
+
+После получения токена через `/token` подготовьте и отправьте пример ЭКГ:
+
+```bash
+uv run --extra service python scripts/export_api_example.py --output outputs/api_request.json
+curl -X POST http://localhost:8000/forward \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data-binary @outputs/api_request.json
+```
+
+В `$TOKEN` укажите `access_token` из ответа `/token`. Для подготовки примера нужны локальные данные `records100`.
 
 ## 🎯 Метрики
 
