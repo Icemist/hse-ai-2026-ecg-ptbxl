@@ -17,6 +17,26 @@ def test_info_forward_and_validation(tmp_path, monkeypatch):
     path = tmp_path / "model.pkl"
     save_model(make_model().fit(x, y), path)
     with TestClient(create_app(path)) as client:
+        # Создаём тестового пользователя.
+        email = "test@example.com"
+        password = "test-password"
+
+        registration = client.post(
+            "/register",
+            json={"email": email, "password": password},
+        )
+        assert registration.status_code == 200
+
+        # Получаем JWT через эндпоинт входа.
+        login = client.post(
+            "/token",
+            data={"username": email, "password": password},
+        )
+        assert login.status_code == 200
+
+        token = login.json()["access_token"]
+        client.headers.update({"Authorization": f"Bearer {token}"})
+
         info = client.get("/info")
         assert info.status_code == 200
         assert info.json()["input_shape"] == [1000, 12]

@@ -20,8 +20,10 @@ from ecg_ptbxl.baseline import (  # type: ignore[import-untyped]
     load_model,
     predict_signal,
 )
+from service.auth import auth_router, current_user
 from service.db import get_db
 from service.history import router as history_router
+from service.models import User
 from service.predictions import save_prediction
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +66,7 @@ def create_app(model_path: Path | None = None) -> FastAPI:
 
     app = FastAPI(title="PTB-XL ECG classification", version="0.1.0", lifespan=lifespan)
     app.include_router(history_router)
+    app.include_router(auth_router)
 
     @app.get("/info", response_model=InfoResponse)
     def info(request: Request) -> InfoResponse:
@@ -81,7 +84,10 @@ def create_app(model_path: Path | None = None) -> FastAPI:
 
     @app.post("/forward", response_model=ForwardResponse)
     def forward(
-        payload: ForwardRequest, request: Request, db: Annotated[Session, Depends(get_db)]
+        payload: ForwardRequest,
+        request: Request,
+        db: Annotated[Session, Depends(get_db)],
+        user: Annotated[User, Depends(current_user)],
     ) -> ForwardResponse:
         artifact = request.app.state.artifact
         probabilities = predict_signal(artifact, np.asarray(payload.signal, dtype=np.float64))
@@ -91,7 +97,13 @@ def create_app(model_path: Path | None = None) -> FastAPI:
             labels=[label for label, p in probabilities.items() if p >= THRESHOLD],
             threshold=THRESHOLD,
         )
-        save_prediction(db, response=response, request=payload, sampling_rate=payload.sampling_rate)
+        save_prediction(
+            db,
+            response=response,
+            request=payload,
+            sampling_rate=payload.sampling_rate,
+            user_id=user.id,
+        )
         return response
 
     return app
