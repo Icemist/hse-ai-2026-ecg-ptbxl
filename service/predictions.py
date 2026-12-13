@@ -30,6 +30,7 @@ def save_prediction(
     session: Session,
     *,
     response: BaseModel,
+    user_id: int,
     request: BaseModel | None = None,
     sampling_rate: int = 100,
 ) -> Prediction:
@@ -49,6 +50,7 @@ def save_prediction(
     top_label = max(probabilities, key=probabilities.__getitem__) if probabilities else None
 
     prediction = Prediction(
+        user_id=user_id,
         model_version=str(payload["model_version"]),
         sampling_rate=int(sampling_rate),
         threshold=float(payload["threshold"]),

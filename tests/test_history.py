@@ -44,6 +44,7 @@ def _insert(
         return save_prediction(
             session,
             response=_Response(model_version=version, probabilities=probabilities, labels=labels),
+            user_id=1,
         )
 
 
@@ -61,6 +62,27 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     from service.main import create_app
 
     with TestClient(create_app(model_path)) as test_client:
+        # Создаём тестового пользователя
+        email = "test@example.com"
+        password = "test-password"
+
+        registration = test_client.post(
+            "/register",
+            json={"email": email, "password": password},
+        )
+        assert registration.status_code == 200
+
+        # Получаем JWT через эндпоинт входа
+        login = test_client.post(
+            "/token",
+            data={"username": email, "password": password},
+        )
+        assert login.status_code == 200
+
+        # Добавляем токен ко всем запросам этого тестового клиента
+        token = login.json()["access_token"]
+        test_client.headers.update({"Authorization": f"Bearer {token}"})
+
         yield test_client
 
 
@@ -191,3 +213,38 @@ def test_alembic_upgrade_head_and_no_drift(tmp_path: Path) -> None:
         assert connection.exec_driver_sql("select version_num from alembic_version").scalar()
         context = MigrationContext.configure(connection)
         assert compare_metadata(context, Base.metadata) == [], "migrations drifted from models"
+
+
+def test_delete_history(client: TestClient) -> None:
+    # Создаём два предсказания
+    for _ in range(2):
+        response = client.post(
+            "/forward",
+            json={"signal": [[0.0] * 12 for _ in range(1000)]},
+        )
+        assert response.status_code == 200
+
+    # Проверяем, что оба предсказания сохранены
+    assert client.get("/history").json()["total"] == 2
+
+    # Удаляем историю текущего пользователя
+    response = client.delete("/history")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 2}
+
+    # Проверяем, что история и связанные метки удалены
+    assert client.get("/history").json()["total"] == 0
+
+    with get_sessionmaker()() as session:
+        assert session.scalar(select(func.count()).select_from(PredictionLabel)) == 0
+
+
+def test_delete_history_requires_auth(client: TestClient) -> None:
+    # Убираем JWT из заголовков клиента
+    client.headers.pop("Authorization", None)
+
+    # Без токена удаление истории запрещено
+    response = client.delete("/history")
+
+    assert response.status_code == 401
