@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -30,9 +30,31 @@ class Base(DeclarativeBase):
     о таблицах и отслеживать изменения их структуры.
     """
 
+
 def _utcnow() -> datetime:
     """Возвращает текущие дату и время в часовом поясе UTC."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
+
+
+class User(Base):
+    """Модель зарегистрированного пользователя."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+
+    hashed_password: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+
 
 class Prediction(Base):
     """Модель основной таблицы с информацией о предсказаниях."""
@@ -48,6 +70,12 @@ class Prediction(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -120,6 +148,4 @@ class PredictionLabel(Base):
     prediction: Mapped[Prediction] = relationship(back_populates="label_links")
 
     def __repr__(self) -> str:  # pragma: no cover — вспомогательный метод для отладки
-        return (
-            f"PredictionLabel(label={self.label!r}, probability={self.probability!r})"
-        )
+        return f"PredictionLabel(label={self.label!r}, probability={self.probability!r})"

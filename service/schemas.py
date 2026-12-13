@@ -1,17 +1,19 @@
 """Pydantic-схемы для работы с историей предсказаний (Pydantic v2)."""
 
 from __future__ import annotations
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
+
 from pydantic import BaseModel, Field, field_validator
+
 from .models import Prediction
+
 
 class PredictionOut(BaseModel):
     """Схема одной записи истории, возвращаемой через GET /history."""
 
     id: int
-    created_at: datetime = Field(
-        description="Дата и время выполнения предсказания в UTC"
-    )
+    created_at: datetime = Field(description="Дата и время выполнения предсказания в UTC")
     model_version: str
     sampling_rate: int
     threshold: float
@@ -35,9 +37,9 @@ class PredictionOut(BaseModel):
         В таком случае считаем, что время уже указано в UTC.
         """
         if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
+            return value.replace(tzinfo=UTC)
 
-        return value.astimezone(timezone.utc)
+        return value.astimezone(UTC)
 
     @classmethod
     def from_row(cls, row: Prediction) -> PredictionOut:
@@ -55,13 +57,8 @@ class PredictionOut(BaseModel):
             model_version=row.model_version,
             sampling_rate=row.sampling_rate,
             threshold=row.threshold,
-
             labels=[link.label for link in links if link.flagged],
-
-            probabilities={
-                link.label: link.probability for link in links
-            },
-
+            probabilities={link.label: link.probability for link in links},
             top_label=row.top_label,
             top_probability=row.top_probability,
         )
@@ -81,6 +78,25 @@ class HistoryPage(BaseModel):
 
     offset: int = Field(ge=0)
 
-    has_next: bool = Field(
-        description="True, если после текущей страницы остались записи"
-    )
+    has_next: bool = Field(description="True, если после текущей страницы остались записи")
+
+
+class RegisterRequest(BaseModel):
+    """Данные для регистрации нового пользователя."""
+
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    """Ответ с JWT-токеном после успешной авторизации."""
+
+    access_token: str
+    token_type: str
+
+
+class UserOut(BaseModel):
+    """Данные пользователя, возвращаемые API."""
+
+    id: int
+    email: str
