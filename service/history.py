@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, delete, func, select
 from sqlalchemy.orm import Session
 
+from .auth import current_user
 from .db import get_db
-from .models import Prediction, PredictionLabel
+from .models import Prediction, PredictionLabel, User
 from .schemas import HistoryPage, PredictionOut
 
 # Создаём роутер для эндпоинта истории предсказаний.
@@ -28,8 +29,8 @@ def _as_utc(value: datetime) -> datetime:
     Если часовой пояс указан, переводим время в UTC.
     """
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def _flagged_label_filter(
@@ -70,12 +71,12 @@ def _flagged_label_filter(
 def read_history(
     # Получаем сессию базы данных через зависимость FastAPI.
     db: Annotated[Session, Depends(get_db)],
-
+    # Получаем текущего пользователя из JWT.
+    user: Annotated[User, Depends(current_user)],
     # Фильтр по точной версии модели.
     model_version: Annotated[
         str | None, Query(max_length=64, description="Точная версия модели")
     ] = None,
-
     # Фильтр по классам, которые прошли установленный порог вероятности.
     # Можно передать несколько значений параметра label.
     label: Annotated[
@@ -84,7 +85,6 @@ def read_history(
             description="Можно указать несколько классов. Учитываются классы, прошедшие порог вероятности."
         ),
     ] = None,
-
     # Минимальная вероятность класса, при которой предсказание учитывается.
     min_probability: Annotated[
         float | None,
@@ -94,29 +94,24 @@ def read_history(
             description="Минимальная вероятность класса, прошедшего порог.",
         ),
     ] = None,
-
     # Начальная дата поиска включительно.
     created_from: Annotated[
         datetime | None,
         Query(description="Начальная дата поиска включительно (ISO 8601)."),
     ] = None,
-
     # Конечная дата поиска включительно.
     created_to: Annotated[
         datetime | None,
         Query(description="Конечная дата поиска включительно (ISO 8601)."),
     ] = None,
-
     # Порядок сортировки по дате создания: от старых к новым или наоборот.
     order: Annotated[
         Literal["asc", "desc"], Query(description="Порядок сортировки по дате.")
     ] = "desc",
-
     # Количество записей на одной странице.
     limit: Annotated[
         int, Query(ge=1, le=MAX_LIMIT, description="Количество записей на странице")
     ] = DEFAULT_LIMIT,
-
     # Количество записей, которые нужно пропустить перед началом выдачи.
     offset: Annotated[int, Query(ge=0, description="Количество пропускаемых записей")] = 0,
 ) -> HistoryPage:
@@ -135,6 +130,9 @@ def read_history(
     # Собираем условия фильтрации.
     # Если параметр не передан, соответствующее условие не добавляется.
     conditions: list[ColumnElement[bool]] = []
+
+    # Пользователь всегда должен быть задан
+    conditions.append(Prediction.user_id == user.id)
 
     if model_version:
         conditions.append(Prediction.model_version == model_version)
@@ -159,18 +157,12 @@ def read_history(
     # Получаем записи из базы данных с учётом фильтров,
     # порядка сортировки и параметров пагинации.
     rows = db.scalars(
-        select(Prediction)
-        .where(*conditions)
-        .order_by(*ordering)
-        .limit(limit)
-        .offset(offset)
+        select(Prediction).where(*conditions).order_by(*ordering).limit(limit).offset(offset)
     ).all()
 
     # Отдельно считаем общее количество записей,
     # подходящих под фильтры, без учёта limit и offset.
-    total = (
-        db.scalar(select(func.count()).select_from(Prediction).where(*conditions)) or 0
-    )
+    total = db.scalar(select(func.count()).select_from(Prediction).where(*conditions)) or 0
 
     # Преобразуем ORM-объекты из базы данных в Pydantic-схемы для ответа API.
     items = [PredictionOut.from_row(row) for row in rows]
@@ -183,3 +175,33 @@ def read_history(
         offset=offset,
         has_next=offset + len(items) < total,
     )
+
+
+@router.delete(
+    "/history",
+    summary="Удаление истории предсказаний",
+    description="Удаляет все предсказания текущего авторизованного пользователя.",
+)
+def delete_history(
+    # Получаем сессию базы данных через зависимость FastAPI
+    db: Annotated[Session, Depends(get_db)],
+    # Получаем текущего пользователя из JWT
+    user: Annotated[User, Depends(current_user)],
+) -> dict[str, int]:
+    """Удаляет все предсказания текущего пользователя"""
+
+    # Находим id предсказаний текущего пользователя
+    prediction_ids = select(Prediction.id).where(Prediction.user_id == user.id)
+
+    # Удаляем метки предсказаний
+    db.execute(delete(PredictionLabel).where(PredictionLabel.prediction_id.in_(prediction_ids)))
+
+    # Удаляем сами предсказания
+    result = db.execute(delete(Prediction).where(Prediction.user_id == user.id))
+    deleted_count = result.rowcount or 0
+
+    # Сохраняем изменения в базе данных.
+    db.commit()
+
+    # Возвращаем количество удалённых записей.
+    return {"deleted": deleted_count}

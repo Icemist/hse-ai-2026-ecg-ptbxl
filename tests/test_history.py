@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -43,9 +43,8 @@ def _insert(
     with get_sessionmaker()() as session:
         return save_prediction(
             session,
-            response=_Response(
-                model_version=version, probabilities=probabilities, labels=labels
-            ),
+            response=_Response(model_version=version, probabilities=probabilities, labels=labels),
+            user_id=1,
         )
 
 
@@ -63,6 +62,27 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     from service.main import create_app
 
     with TestClient(create_app(model_path)) as test_client:
+        # Создаём тестового пользователя
+        email = "test@example.com"
+        password = "test-password"
+
+        registration = test_client.post(
+            "/register",
+            json={"email": email, "password": password},
+        )
+        assert registration.status_code == 200
+
+        # Получаем JWT через эндпоинт входа
+        login = test_client.post(
+            "/token",
+            data={"username": email, "password": password},
+        )
+        assert login.status_code == 200
+
+        # Добавляем токен ко всем запросам этого тестового клиента
+        token = login.json()["access_token"]
+        test_client.headers.update({"Authorization": f"Bearer {token}"})
+
         yield test_client
 
 
@@ -70,9 +90,7 @@ def test_forward_is_persisted_and_readable(client: TestClient) -> None:
     info = client.get("/info").json()
     assert client.get("/history").json()["total"] == 0
 
-    response = client.post(
-        "/forward", json={"signal": [[0.0] * 12 for _ in range(1000)]}
-    )
+    response = client.post("/forward", json={"signal": [[0.0] * 12 for _ in range(1000)]})
     assert response.status_code == 200
     body = response.json()
 
@@ -129,7 +147,7 @@ def test_pagination(client: TestClient) -> None:
 def test_filters(client: TestClient) -> None:
     _insert({"NORM": 0.95, "MI": 0.1}, ["NORM"], version="v1")
     time.sleep(0.005)
-    moment = datetime.now(timezone.utc)
+    moment = datetime.now(UTC)
     _insert({"MI": 0.8, "CD": 0.6}, ["MI", "CD"], version="v1")
     _insert({"HYP": 0.4}, [], version="v2")
 
@@ -150,10 +168,7 @@ def test_filters(client: TestClient) -> None:
 
     assert client.get("/history", params={"min_probability": 0.7}).json()["total"] == 2
     assert (
-        client.get("/history", params={"label": "CD", "min_probability": 0.9}).json()[
-            "total"
-        ]
-        == 0
+        client.get("/history", params={"label": "CD", "min_probability": 0.9}).json()["total"] == 0
     )
 
     after = client.get("/history", params={"created_from": moment.isoformat()}).json()
@@ -173,9 +188,7 @@ def test_filters(client: TestClient) -> None:
         {"created_from": "2025-01-02T00:00:00Z", "created_to": "2025-01-01T00:00:00Z"},
     ],
 )
-def test_invalid_query_params_are_rejected(
-    client: TestClient, params: dict[str, object]
-) -> None:
+def test_invalid_query_params_are_rejected(client: TestClient, params: dict[str, object]) -> None:
     assert client.get("/history", params=params).status_code == 422
 
 
@@ -197,10 +210,41 @@ def test_alembic_upgrade_head_and_no_drift(tmp_path: Path) -> None:
     tables = set(inspect(engine).get_table_names())
     assert {"predictions", "prediction_labels", "alembic_version"} <= tables
     with engine.connect() as connection:
-        assert connection.exec_driver_sql(
-            "select version_num from alembic_version"
-        ).scalar()
+        assert connection.exec_driver_sql("select version_num from alembic_version").scalar()
         context = MigrationContext.configure(connection)
-        assert compare_metadata(context, Base.metadata) == [], (
-            "migrations drifted from models"
+        assert compare_metadata(context, Base.metadata) == [], "migrations drifted from models"
+
+
+def test_delete_history(client: TestClient) -> None:
+    # Создаём два предсказания
+    for _ in range(2):
+        response = client.post(
+            "/forward",
+            json={"signal": [[0.0] * 12 for _ in range(1000)]},
         )
+        assert response.status_code == 200
+
+    # Проверяем, что оба предсказания сохранены
+    assert client.get("/history").json()["total"] == 2
+
+    # Удаляем историю текущего пользователя
+    response = client.delete("/history")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 2}
+
+    # Проверяем, что история и связанные метки удалены
+    assert client.get("/history").json()["total"] == 0
+
+    with get_sessionmaker()() as session:
+        assert session.scalar(select(func.count()).select_from(PredictionLabel)) == 0
+
+
+def test_delete_history_requires_auth(client: TestClient) -> None:
+    # Убираем JWT из заголовков клиента
+    client.headers.pop("Authorization", None)
+
+    # Без токена удаление истории запрещено
+    response = client.delete("/history")
+
+    assert response.status_code == 401
