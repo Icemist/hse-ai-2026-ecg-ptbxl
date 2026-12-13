@@ -6,11 +6,12 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, delete, func, select
 from sqlalchemy.orm import Session
 
+from .auth import current_user
 from .db import get_db
-from .models import Prediction, PredictionLabel
+from .models import Prediction, PredictionLabel, User
 from .schemas import HistoryPage, PredictionOut
 
 # Создаём роутер для эндпоинта истории предсказаний.
@@ -70,6 +71,8 @@ def _flagged_label_filter(
 def read_history(
     # Получаем сессию базы данных через зависимость FastAPI.
     db: Annotated[Session, Depends(get_db)],
+    # Получаем текущего пользователя из JWT.
+    user: Annotated[User, Depends(current_user)],
     # Фильтр по точной версии модели.
     model_version: Annotated[
         str | None, Query(max_length=64, description="Точная версия модели")
@@ -126,6 +129,9 @@ def read_history(
     # Если параметр не передан, соответствующее условие не добавляется.
     conditions: list[ColumnElement[bool]] = []
 
+    # Пользователь всегда должен быть задан
+    conditions.append(Prediction.user_id == user.id)
+
     if model_version:
         conditions.append(Prediction.model_version == model_version)
 
@@ -167,3 +173,33 @@ def read_history(
         offset=offset,
         has_next=offset + len(items) < total,
     )
+
+
+@router.delete(
+    "/history",
+    summary="Удаление истории предсказаний",
+    description="Удаляет все предсказания текущего авторизованного пользователя.",
+)
+def delete_history(
+    # Получаем сессию базы данных через зависимость FastAPI
+    db: Annotated[Session, Depends(get_db)],
+    # Получаем текущего пользователя из JWT
+    user: Annotated[User, Depends(current_user)],
+) -> dict[str, int]:
+    """Удаляет все предсказания текущего пользователя"""
+
+    # Находим id предсказаний текущего пользователя
+    prediction_ids = select(Prediction.id).where(Prediction.user_id == user.id)
+
+    # Удаляем метки предсказаний
+    db.execute(delete(PredictionLabel).where(PredictionLabel.prediction_id.in_(prediction_ids)))
+
+    # Удаляем сами предсказания
+    result = db.execute(delete(Prediction).where(Prediction.user_id == user.id))
+    deleted_count = result.rowcount or 0
+
+    # Сохраняем изменения в базе данных.
+    db.commit()
+
+    # Возвращаем количество удалённых записей.
+    return {"deleted": deleted_count}
