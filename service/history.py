@@ -1,4 +1,4 @@
-"""GET /history — получение истории предсказаний с фильтрацией и пагинацией."""
+"""GET /history - получение истории предсказаний с фильтрацией и пагинацией."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .auth import current_user
 from .db import get_db
 from .models import Prediction, PredictionLabel, User
-from .schemas import HistoryPage, PredictionOut
+from .schemas import DeletedHistory, HistoryPage, PredictionOut
 
 # Создаём роутер для эндпоинта истории предсказаний.
 router = APIRouter(tags=["history"])
@@ -177,6 +177,7 @@ def read_history(
 
 @router.delete(
     "/history",
+    response_model=DeletedHistory,
     summary="Удаление истории предсказаний",
     description="Удаляет все предсказания текущего авторизованного пользователя.",
 )
@@ -185,7 +186,7 @@ def delete_history(
     db: Annotated[Session, Depends(get_db)],
     # Получаем текущего пользователя из JWT
     user: Annotated[User, Depends(current_user)],
-) -> dict[str, int]:
+) -> DeletedHistory:
     """Удаляет все предсказания текущего пользователя"""
 
     # Находим id предсказаний текущего пользователя
@@ -196,10 +197,10 @@ def delete_history(
 
     # Удаляем сами предсказания
     result = db.execute(delete(Prediction).where(Prediction.user_id == user.id))
-    deleted_count = result.rowcount or 0
+    deleted_count = getattr(result, "rowcount", 0) or 0
 
     # Сохраняем изменения в базе данных.
     db.commit()
 
     # Возвращаем количество удалённых записей.
-    return {"deleted": deleted_count}
+    return DeletedHistory(deleted=deleted_count)

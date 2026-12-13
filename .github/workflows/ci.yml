@@ -13,7 +13,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest -q
+      - run: uv sync --locked --extra service
+      - run: uv run --extra service ruff check .
+      - run: uv run --extra service ruff format --check .
+      - run: uv run --extra service mypy
+      - run: uv run --extra service pytest -q
