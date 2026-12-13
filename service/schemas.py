@@ -79,3 +79,24 @@ class HistoryPage(BaseModel):
     offset: int = Field(ge=0)
 
     has_next: bool = Field(description="True, если после текущей страницы остались записи")
+
+
+class RegisterRequest(BaseModel):
+    """Данные для регистрации нового пользователя."""
+
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    """Ответ с JWT-токеном после успешной авторизации."""
+
+    access_token: str
+    token_type: str
+
+
+class UserOut(BaseModel):
+    """Данные пользователя, возвращаемые API."""
+
+    id: int
+    email: str
