@@ -30,6 +30,7 @@ def save_prediction(
     session: Session,
     *,
     response: BaseModel,
+    user_id: int,
     request: BaseModel | None = None,
     sampling_rate: int = 100,
 ) -> Prediction:
@@ -42,24 +43,20 @@ def save_prediction(
 
     payload: dict[str, Any] = response.model_dump()
 
-    probabilities = {
-        str(label): float(p) for label, p in payload["probabilities"].items()
-    }
+    probabilities = {str(label): float(p) for label, p in payload["probabilities"].items()}
 
     flagged = {str(label) for label in payload["labels"]}
 
-    top_label = (
-        max(probabilities, key=probabilities.__getitem__) if probabilities else None
-    )
+    top_label = max(probabilities, key=probabilities.__getitem__) if probabilities else None
 
     prediction = Prediction(
+        user_id=user_id,
         model_version=str(payload["model_version"]),
         sampling_rate=int(sampling_rate),
         threshold=float(payload["threshold"]),
         top_label=top_label,
         top_probability=probabilities[top_label] if top_label is not None else None,
         request_hash=signal_hash(request),
-
         # Для каждого класса создаём отдельную запись в prediction_labels.
         label_links=[
             PredictionLabel(
