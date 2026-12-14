@@ -223,3 +223,8 @@ models/
 mlruns/
 mlartifacts/
 outputs/
+
+# локальная БД и история предсказаний
+data/
+*.db
+*.sqlite3
