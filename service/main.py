@@ -86,7 +86,7 @@ def create_app(model_path: Path | None = None) -> FastAPI:
     def forward(
         payload: ForwardRequest,
         request: Request,
-        user: User = Depends(current_user),
+        user: User = Depends(current_user),  # noqa: B008
         db: Session = Depends(get_db),
     ) -> ForwardResponse:
         artifact = request.app.state.artifact

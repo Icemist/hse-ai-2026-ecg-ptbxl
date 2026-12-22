@@ -25,7 +25,7 @@ auth_router = APIRouter(tags=["auth"])
 @auth_router.post("/register")
 def register(
     payload: RegisterRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     user = User(
         email=payload.email,
@@ -36,12 +36,12 @@ def register(
         db.add(user)
         db.commit()
         db.refresh(user)
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
         raise HTTPException(
             status_code=400,
             detail="User with this email already exists",
-        )
+        ) from error
 
     return {
         "id": user.id,
@@ -61,14 +61,14 @@ def create_token(user_id: int) -> str:
 
 
 def current_user(
-    token: str = Depends(oauth2),
-    db: Session = Depends(get_db),
+    token: str = Depends(oauth2),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
 ) -> User:
     try:
         payload = jwt.decode(token, SECRET, algorithms=["HS256"])
         user_id = int(payload["sub"])
     except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
-        raise HTTPException(401)
+        raise HTTPException(401) from None
 
     user = db.get(User, user_id)
 
@@ -80,8 +80,8 @@ def current_user(
 
 @auth_router.post("/token", response_model=TokenResponse)
 def login(
-    form: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db),
+    form: OAuth2PasswordRequestForm = Depends(),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     user = db.scalar(select(User).where(User.email == form.username))
 
