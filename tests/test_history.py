@@ -248,3 +248,53 @@ def test_delete_history_requires_auth(client: TestClient) -> None:
     response = client.delete("/history")
 
     assert response.status_code == 401
+
+
+def test_history_is_isolated_between_users(client: TestClient) -> None:
+    # Пользователь 1 создаёт предсказание
+    response = client.post(
+        "/forward",
+        json={"signal": [[0.0] * 12 for _ in range(1000)]},
+    )
+    assert response.status_code == 200
+    assert client.get("/history").json()["total"] == 1
+
+    # Регистрируем пользователя 2
+    email = "hi@example.com"
+    password = "mypassword"
+
+    registration = client.post(
+        "/register",
+        json={"email": email, "password": password},
+    )
+    assert registration.status_code == 200
+
+    # Пользователь 2 входит в систему
+    login = client.post(
+        "/token",
+        data={"username": email, "password": password},
+    )
+    assert login.status_code == 200
+
+    # Переключаемся на пользователя 2
+    token = login.json()["access_token"]
+    client.headers.update({"Authorization": f"Bearer {token}"})
+
+    # Пользователь 2 не должен видеть историю пользователя 1
+    history = client.get("/history")
+    assert history.status_code == 200
+    assert history.json()["total"] == 0
+    assert history.json()["items"] == []
+
+    # Переключаемся обратно на пользователя 1
+    login = client.post(
+        "/token",
+        data={"username": "test@example.com", "password": "test-password"},
+    )
+    assert login.status_code == 200
+
+    token = login.json()["access_token"]
+    client.headers.update({"Authorization": f"Bearer {token}"})
+
+    # Пользователь 1 видит своё предсказание
+    assert client.get("/history").json()["total"] == 1
