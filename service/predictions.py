@@ -42,15 +42,11 @@ def save_prediction(
 
     payload: dict[str, Any] = response.model_dump()
 
-    probabilities = {
-        str(label): float(p) for label, p in payload["probabilities"].items()
-    }
+    probabilities = {str(label): float(p) for label, p in payload["probabilities"].items()}
 
     flagged = {str(label) for label in payload["labels"]}
 
-    top_label = (
-        max(probabilities, key=probabilities.__getitem__) if probabilities else None
-    )
+    top_label = max(probabilities, key=probabilities.__getitem__) if probabilities else None
 
     prediction = Prediction(
         model_version=str(payload["model_version"]),
@@ -59,7 +55,6 @@ def save_prediction(
         top_label=top_label,
         top_probability=probabilities[top_label] if top_label is not None else None,
         request_hash=signal_hash(request),
-
         # Для каждого класса создаём отдельную запись в prediction_labels.
         label_links=[
             PredictionLabel(

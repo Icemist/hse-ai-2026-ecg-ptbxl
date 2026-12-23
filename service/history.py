@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -28,8 +28,8 @@ def _as_utc(value: datetime) -> datetime:
     Если часовой пояс указан, переводим время в UTC.
     """
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def _flagged_label_filter(
@@ -70,21 +70,16 @@ def _flagged_label_filter(
 def read_history(
     # Получаем сессию базы данных через зависимость FastAPI.
     db: Annotated[Session, Depends(get_db)],
-
     # Фильтр по точной версии модели.
     model_version: Annotated[
         str | None, Query(max_length=64, description="Точная версия модели")
     ] = None,
-
     # Фильтр по классам, которые прошли установленный порог вероятности.
     # Можно передать несколько значений параметра label.
     label: Annotated[
         list[str] | None,
-        Query(
-            description="Можно указать несколько классов. Учитываются классы, прошедшие порог вероятности."
-        ),
+        Query(description="Можно указать несколько классов, прошедших порог вероятности."),
     ] = None,
-
     # Минимальная вероятность класса, при которой предсказание учитывается.
     min_probability: Annotated[
         float | None,
@@ -94,29 +89,24 @@ def read_history(
             description="Минимальная вероятность класса, прошедшего порог.",
         ),
     ] = None,
-
     # Начальная дата поиска включительно.
     created_from: Annotated[
         datetime | None,
         Query(description="Начальная дата поиска включительно (ISO 8601)."),
     ] = None,
-
     # Конечная дата поиска включительно.
     created_to: Annotated[
         datetime | None,
         Query(description="Конечная дата поиска включительно (ISO 8601)."),
     ] = None,
-
     # Порядок сортировки по дате создания: от старых к новым или наоборот.
     order: Annotated[
         Literal["asc", "desc"], Query(description="Порядок сортировки по дате.")
     ] = "desc",
-
     # Количество записей на одной странице.
     limit: Annotated[
         int, Query(ge=1, le=MAX_LIMIT, description="Количество записей на странице")
     ] = DEFAULT_LIMIT,
-
     # Количество записей, которые нужно пропустить перед началом выдачи.
     offset: Annotated[int, Query(ge=0, description="Количество пропускаемых записей")] = 0,
 ) -> HistoryPage:
@@ -159,18 +149,12 @@ def read_history(
     # Получаем записи из базы данных с учётом фильтров,
     # порядка сортировки и параметров пагинации.
     rows = db.scalars(
-        select(Prediction)
-        .where(*conditions)
-        .order_by(*ordering)
-        .limit(limit)
-        .offset(offset)
+        select(Prediction).where(*conditions).order_by(*ordering).limit(limit).offset(offset)
     ).all()
 
     # Отдельно считаем общее количество записей,
     # подходящих под фильтры, без учёта limit и offset.
-    total = (
-        db.scalar(select(func.count()).select_from(Prediction).where(*conditions)) or 0
-    )
+    total = db.scalar(select(func.count()).select_from(Prediction).where(*conditions)) or 0
 
     # Преобразуем ORM-объекты из базы данных в Pydantic-схемы для ответа API.
     items = [PredictionOut.from_row(row) for row in rows]

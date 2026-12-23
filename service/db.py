@@ -1,14 +1,15 @@
 """Настройка подключения к базе данных: создание Engine, Session и зависимости FastAPI.
 
 Адрес базы данных берётся из переменной окружения DATABASE_URL.
-Благодаря этому один и тот же код можно использовать с SQLite при тестировании и с PostgreSQL при запуске через Docker Compose.
+Благодаря этому один и тот же код можно использовать с SQLite при тестировании и с PostgreSQL
+при запуске через Docker Compose.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -24,15 +25,13 @@ def database_url() -> str:
     """Получает адрес базы данных из переменной окружения DATABASE_URL.
     Если переменная не задана или пуста, используется адрес SQLite по умолчанию.
     """
-    return (
-        os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL).strip()
-        or DEFAULT_DATABASE_URL
-    )
+    return os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL).strip() or DEFAULT_DATABASE_URL
 
 
 def _enable_sqlite_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
     """Включает проверку внешних ключей в SQLite.
-    Без этой настройки SQLite не будет автоматически удалять связанные записи при использовании ON DELETE CASCADE.
+    Без этой настройки SQLite не будет автоматически удалять связанные записи при использовании
+    ON DELETE CASCADE.
     """
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
@@ -47,7 +46,8 @@ def build_engine(url: str, *, poolclass: type[Pool] | None = None) -> Engine:
     - для базы в оперативной памяти использует StaticPool;
     - автоматически создаёт папку для файла базы данных, если её нет.
 
-    Параметр poolclass позволяет отдельно указать способ управления подключениями, например при запуске миграций Alembic.
+    Параметр poolclass позволяет отдельно указать способ управления подключениями, например при
+    запуске миграций Alembic.
     """
     parsed = make_url(url)
     backend = parsed.get_backend_name()
@@ -74,16 +74,17 @@ def build_engine(url: str, *, poolclass: type[Pool] | None = None) -> Engine:
     return engine
 
 
-@lru_cache(maxsize=None)
+@cache
 def _engine_for(url: str) -> Engine:
     """
     Создаёт Engine для указанного адреса базы данных.
-    Благодаря lru_cache уже созданный Engine сохраняется в кэше и повторно используется при обращении к тому же адресу.
+    Благодаря lru_cache уже созданный Engine сохраняется в кэше и повторно используется при
+    обращении к тому же адресу.
     """
     return build_engine(url)
 
 
-@lru_cache(maxsize=None)
+@cache
 def _sessionmaker_for(url: str) -> sessionmaker[Session]:
     """
     Создаёт фабрику Session для указанной базы данных.
