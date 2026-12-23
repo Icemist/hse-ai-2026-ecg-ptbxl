@@ -100,6 +100,27 @@ def test_invalid_tokens_are_rejected(client: TestClient, kind: str) -> None:
         assert response.headers["www-authenticate"] == "Bearer"
 
 
+def test_signed_token_without_expiry_keeps_both_histories(client: TestClient) -> None:
+    alice_id, alice = _register(client, "alice-no-expiry@example.com")
+    _, bob = _register(client, "bob-no-expiry@example.com")
+    for headers in (alice, bob):
+        assert client.post("/forward", json=SIGNAL, headers=headers).status_code == 200
+    alice_before = client.get("/history", headers=alice).json()
+    bob_before = client.get("/history", headers=bob).json()
+    token = jwt.encode({"sub": str(alice_id)}, jwt_secret(), algorithm="HS256")
+    for method, path in PROTECTED:
+        response = client.request(
+            method,
+            path,
+            headers={"Authorization": f"Bearer {token}"},
+            json=SIGNAL if method == "POST" else None,
+        )
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert client.get("/history", headers=alice).json() == alice_before
+        assert client.get("/history", headers=bob).json() == bob_before
+
+
 def test_authentication_and_payload_validation_have_different_errors(client: TestClient) -> None:
     invalid = {"signal": [[0.0] * 12]}
     assert client.post("/forward", json=invalid).status_code == 401
