@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .auth import current_user
 from .db import get_db
 from .models import Prediction, PredictionLabel, User
-from .schemas import DeletedHistory, HistoryPage, PredictionOut
+from .schemas import DeletedHistory, ErrorResponse, HistoryPage, PredictionOut
 
 # Создаём роутер для эндпоинта истории предсказаний.
 router = APIRouter(tags=["history"])
@@ -59,6 +59,7 @@ def _flagged_label_filter(
 @router.get(
     "/history",
     response_model=HistoryPage,
+    responses={401: {"model": ErrorResponse, "description": "Требуется действующий JWT"}},
     summary="Получение истории предсказаний",
     description=(
         "Возвращает сохранённые результаты работы эндпоинта `/forward`. "
@@ -178,6 +179,7 @@ def read_history(
 @router.delete(
     "/history",
     response_model=DeletedHistory,
+    responses={401: {"model": ErrorResponse, "description": "Требуется действующий JWT"}},
     summary="Удаление истории предсказаний",
     description="Удаляет все предсказания текущего авторизованного пользователя.",
 )

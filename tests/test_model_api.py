@@ -20,6 +20,13 @@ def test_openapi_keeps_typed_requests_responses_and_jwt(tmp_path):
         ("/history", "get", "200"): "HistoryPage",
         ("/history", "delete", "200"): "DeletedHistory",
         ("/stats", "get", "200"): "ServiceStats",
+        ("/register", "post", "409"): "ErrorResponse",
+        ("/token", "post", "401"): "ErrorResponse",
+        ("/forward", "post", "401"): "ErrorResponse",
+        ("/history", "get", "401"): "ErrorResponse",
+        ("/history", "delete", "401"): "ErrorResponse",
+        ("/health", "get", "503"): "ErrorResponse",
+        ("/forward", "post", "422"): "HTTPValidationError",
     }
     for (path, method, status), name in responses.items():
         body = schema["paths"][path][method]["responses"][status]["content"]["application/json"]
@@ -33,16 +40,38 @@ def test_openapi_keeps_typed_requests_responses_and_jwt(tmp_path):
         assert schema["paths"][path][method]["security"] == [{"OAuth2PasswordBearer": []}]
 
 
-def test_info_forward_and_validation(tmp_path, monkeypatch):
+def test_info_forward_validation_and_documented_errors(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from sqlalchemy.exc import OperationalError
+
+    from service.db import get_db
     from service.main import create_app
+    from service.schemas import ErrorResponse
 
     rng = np.random.default_rng(42)
     x = pd.DataFrame(rng.normal(size=(20, 48)), columns=FEATURES)
     y = np.tile(np.array([[0] * 5, [1] * 5]), (10, 1))
     path = tmp_path / "model.pkl"
     save_model(make_model().fit(x, y), path)
-    with TestClient(create_app(path)) as client:
+    app = create_app(path)
+    with TestClient(app) as client:
+        schema = app.openapi()
+
+        def check_error(response, status):
+            assert response.status_code == status
+            operation = schema["paths"][response.request.url.path][response.request.method.lower()]
+            documented = operation["responses"][str(status)]["content"]["application/json"]
+            assert documented["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
+            error = ErrorResponse.model_validate(response.json())
+            assert error.detail and error.model_dump() == response.json()
+
+        # Документированные ошибки проверяем на реальных HTTP-ответах того же приложения.
+        for method, route in [("POST", "/forward"), ("GET", "/history"), ("DELETE", "/history")]:
+            response = client.request(
+                method, route, json={"signal": [[0.0] * 12 for _ in range(1000)]}
+            )
+            check_error(response, 401)
+
         # Создаём тестового пользователя.
         email = "test@example.com"
         password = "test-password"
@@ -52,6 +81,8 @@ def test_info_forward_and_validation(tmp_path, monkeypatch):
             json={"email": email, "password": password},
         )
         assert registration.status_code == 201
+        check_error(client.post("/register", json={"email": email, "password": password}), 409)
+        check_error(client.post("/token", data={"username": email, "password": "wrong"}), 401)
 
         # Получаем JWT через эндпоинт входа.
         login = client.post(
@@ -82,3 +113,13 @@ def test_info_forward_and_validation(tmp_path, monkeypatch):
             == 422
         )
         assert client.get("/docs").status_code == 200
+
+        class UnavailableSession:
+            def execute(self, *_args, **_kwargs):
+                raise OperationalError("SELECT 1", {}, RuntimeError("Database unavailable"))
+
+        app.dependency_overrides[get_db] = lambda: UnavailableSession()
+        try:
+            check_error(client.get("/health"), 503)
+        finally:
+            app.dependency_overrides.clear()

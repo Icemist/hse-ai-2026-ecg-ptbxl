@@ -6,15 +6,17 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pwdlib import PasswordHash
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from service.db import get_db
 from service.models import User
-from service.schemas import RegisterRequest, TokenResponse, UserOut
+from service.schemas import ErrorResponse, RegisterRequest, TokenResponse, UserOut
 
 pwd = PasswordHash.recommended()
+EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 
 oauth2 = OAuth2PasswordBearer(tokenUrl="/token")
 
@@ -29,7 +31,12 @@ def jwt_secret() -> str:
 auth_router = APIRouter(tags=["auth"])
 
 
-@auth_router.post("/register", response_model=UserOut, status_code=201)
+@auth_router.post(
+    "/register",
+    response_model=UserOut,
+    status_code=201,
+    responses={409: {"model": ErrorResponse, "description": "Email already registered"}},
+)
 def register(
     payload: RegisterRequest,
     db: Annotated[Session, Depends(get_db)],
@@ -87,12 +94,21 @@ def current_user(
     return user
 
 
-@auth_router.post("/token", response_model=TokenResponse)
+@auth_router.post(
+    "/token",
+    response_model=TokenResponse,
+    responses={401: {"model": ErrorResponse, "description": "Incorrect email or password"}},
+)
 def login(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: Annotated[Session, Depends(get_db)],
 ) -> TokenResponse:
-    user = db.scalar(select(User).where(User.email == form.username))
+    try:
+        email = EMAIL_ADAPTER.validate_python(form.username)
+    except ValidationError:
+        raise HTTPException(status_code=401, detail="Incorrect email or password") from None
+
+    user = db.scalar(select(User).where(User.email == email))
 
     if not user or not pwd.verify(form.password, user.hashed_password):
         raise HTTPException(
