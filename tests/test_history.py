@@ -70,7 +70,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
             "/register",
             json={"email": email, "password": password},
         )
-        assert registration.status_code == 200
+        assert registration.status_code == 201
 
         # Получаем JWT через эндпоинт входа
         login = test_client.post(
@@ -267,7 +267,7 @@ def test_history_is_isolated_between_users(client: TestClient) -> None:
         "/register",
         json={"email": email, "password": password},
     )
-    assert registration.status_code == 200
+    assert registration.status_code == 201
 
     # Пользователь 2 входит в систему
     login = client.post(

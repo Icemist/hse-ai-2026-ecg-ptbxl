@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+os.environ["JWT_SECRET"] = "test-jwt-secret-only-for-pytests"
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _session_database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:

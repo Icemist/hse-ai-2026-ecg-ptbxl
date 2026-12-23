@@ -24,7 +24,7 @@ def test_login_with_wrong_password(tmp_path):
             "/register",
             json={"email": "wrongpassword@example.com", "password": "set_password"},
         )
-        assert registration.status_code == 200
+        assert registration.status_code == 201
         response = client.post(
             "/token",
             data={"username": "wrongpassword@example.com", "password": "123"},
@@ -36,8 +36,8 @@ def test_register_duplicate_email(tmp_path):
     """Попытка регистрации с тем же email."""
     with TestClient(create_test_app(tmp_path)) as client:
         client_data = {"email": "duplicate@example.com", "password": "001password"}
-        assert client.post("/register", json=client_data).status_code == 200
-        assert client.post("/register", json=client_data).status_code == 400
+        assert client.post("/register", json=client_data).status_code == 201
+        assert client.post("/register", json=client_data).status_code == 409
 
 
 def test_forward_requires_authentication(tmp_path):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from .models import Prediction
 
@@ -84,8 +84,15 @@ class HistoryPage(BaseModel):
 class RegisterRequest(BaseModel):
     """Данные для регистрации нового пользователя."""
 
-    email: str
+    email: EmailStr
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Пароль не может быть пустым")
+        return value
 
 
 class TokenResponse(BaseModel):

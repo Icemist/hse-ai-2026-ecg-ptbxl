@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from service.db import get_db
 from service.models import User
-from service.schemas import RegisterRequest, TokenResponse
+from service.schemas import RegisterRequest, TokenResponse, UserOut
 
 pwd = PasswordHash.recommended()
 
@@ -22,7 +22,7 @@ SECRET = os.environ["JWT_SECRET"]
 auth_router = APIRouter(tags=["auth"])
 
 
-@auth_router.post("/register")
+@auth_router.post("/register", response_model=UserOut, status_code=201)
 def register(
     payload: RegisterRequest,
     db: Session = Depends(get_db),  # noqa: B008
@@ -39,7 +39,7 @@ def register(
     except IntegrityError as error:
         db.rollback()
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail="User with this email already exists",
         ) from error
 
