@@ -69,7 +69,12 @@ def current_user(
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
     try:
-        payload = jwt.decode(token, jwt_secret(), algorithms=["HS256"])
+        payload = jwt.decode(
+            token,
+            jwt_secret(),
+            algorithms=["HS256"],
+            options={"require": ["sub", "exp"]},
+        )
         user_id = int(payload["sub"])
     except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
         raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"}) from None
