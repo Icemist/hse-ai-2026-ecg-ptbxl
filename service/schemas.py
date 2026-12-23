@@ -14,6 +14,12 @@ ECGSignal = Annotated[list[LeadRow], Field(min_length=1000, max_length=1000)]
 Probability = Annotated[float, Field(ge=0, le=1)]
 
 
+class ErrorResponse(BaseModel):
+    """Описание ошибки HTTP, возвращаемой сервисом."""
+
+    detail: str
+
+
 class ForwardRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     signal: ECGSignal = Field(description="1000 time samples x 12 leads, in mV")

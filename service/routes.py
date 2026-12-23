@@ -16,6 +16,7 @@ from service.db import get_db
 from service.models import User
 from service.predictions import save_prediction
 from service.schemas import (
+    ErrorResponse,
     ForwardRequest,
     ForwardResponse,
     HealthResponse,
@@ -25,7 +26,11 @@ from service.schemas import (
 router = APIRouter()
 
 
-@router.get("/health", response_model=HealthResponse)
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    responses={503: {"model": ErrorResponse, "description": "База данных недоступна"}},
+)
 def health(request: Request, db: Annotated[Session, Depends(get_db)]) -> HealthResponse:
     try:
         db.execute(text("SELECT 1"))
@@ -49,7 +54,11 @@ def info(request: Request) -> InfoResponse:
     )
 
 
-@router.post("/forward", response_model=ForwardResponse)
+@router.post(
+    "/forward",
+    response_model=ForwardResponse,
+    responses={401: {"model": ErrorResponse, "description": "Требуется действующий JWT"}},
+)
 def forward(
     payload: ForwardRequest,
     request: Request,

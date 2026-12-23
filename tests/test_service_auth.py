@@ -60,6 +60,58 @@ def _register(client: TestClient, email: str) -> tuple[int, dict[str, str]]:
     return int(body["id"]), {"Authorization": f"Bearer {token['access_token']}"}
 
 
+@pytest.mark.parametrize(
+    ("registered_email", "login_email", "canonical_email"),
+    [
+        ("reader@example.com", "reader@example.com", "reader@example.com"),
+        ("Reader@EXAMPLE.COM", "Reader@EXAMPLE.COM", "Reader@example.com"),
+        ("Reader@EXAMPLE.COM", "Reader@example.com", "Reader@example.com"),
+        ("cafe\u0301@example.com", "café@EXAMPLE.COM", "café@example.com"),
+    ],
+)
+def test_login_uses_the_same_email_normalization_as_registration(
+    client: TestClient, registered_email: str, login_email: str, canonical_email: str
+) -> None:
+    registration = client.post(
+        "/register", json={"email": registered_email, "password": "test-password"}
+    )
+    assert registration.status_code == 201
+    assert registration.json()["email"] == canonical_email
+    response = client.post("/token", data={"username": login_email, "password": "test-password"})
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    claims = jwt.decode(token, jwt_secret(), algorithms=["HS256"])
+    assert claims["sub"] == str(registration.json()["id"])
+    assert client.get("/history", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("email", "password"),
+    [
+        ("not-an-email", "test-password"),
+        ("CaseSensitive@", "test-password"),
+        ("CaseSensitive@example.com", "wrong-password"),
+        ("casesensitive@example.com", "test-password"),
+    ],
+)
+def test_login_rejects_bad_credentials_and_keeps_local_part_case(
+    client: TestClient, email: str, password: str
+) -> None:
+    _register(client, "CaseSensitive@example.com")
+    response = client.post("/token", data={"username": email, "password": password})
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Incorrect email or password"}
+
+
+def test_auth_error_responses_are_typed_in_openapi(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    for path, code in [("/register", "409"), ("/token", "401")]:
+        error = schema["paths"][path]["post"]["responses"][code]
+        assert error["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }
+
+
 def test_issued_jwt_contains_user_id_and_expiry(client: TestClient) -> None:
     user_id, headers = _register(client, "claims@example.com")
     token = headers["Authorization"].removeprefix("Bearer ")
