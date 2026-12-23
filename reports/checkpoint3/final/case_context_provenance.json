@@ -1,0 +1,45 @@
+{
+  "dataset": "PTB-XL 1.0.3, records100",
+  "prediction_source": "reports/checkpoint3/final/worst_errors.csv",
+  "prediction_source_sha256": "c7f3cff874647c77a3c6f77905dd96e44970c3fcc2f97b7b32a1fe101f81f637",
+  "description": "Четыре записи из 30 опубликованных примеров. Модель не запускалась.",
+  "leads": [
+    "II",
+    "V2",
+    "V5"
+  ],
+  "records": [
+    {
+      "ecg_id": 1447,
+      "filename_lr": "records100/01000/01447_lr",
+      "files": {
+        ".hea": "4a60f76e43b5db999ad5a1ca50ec3c19a68cb12b50c7622d7bcf055b54977bd2",
+        ".dat": "15c6ce19720ada979f51b4eada91d9bcfa739332ddfb443a933ba21abb1fae73"
+      }
+    },
+    {
+      "ecg_id": 15526,
+      "filename_lr": "records100/15000/15526_lr",
+      "files": {
+        ".hea": "b6abe19bbbdc553ce005d851b9e708e579bb6e02c8290d7df84f612d0a0f8455",
+        ".dat": "eb1829071456ea984a563048dea83314c409cbec200388c80b0d411ac45c0d8d"
+      }
+    },
+    {
+      "ecg_id": 4167,
+      "filename_lr": "records100/04000/04167_lr",
+      "files": {
+        ".hea": "41dead411aa0a19dd4185d013d7a106391908cf89968f344f98ca554fea1afba",
+        ".dat": "47aaadee836b7a0ad55d3e836995b9a18b427f95248353cbf3dfcb8754910cff"
+      }
+    },
+    {
+      "ecg_id": 378,
+      "filename_lr": "records100/00000/00378_lr",
+      "files": {
+        ".hea": "8a91c9a8379c72dd901aa8fc340b4093ba0e7e374f5f11c8b4f7b0cceea80682",
+        ".dat": "3c1f8f8ce6625260f0325784c95ce641a5c98b5ac797022b65d6f8c697e0093b"
+      }
+    }
+  ]
+}

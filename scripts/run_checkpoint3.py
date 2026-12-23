@@ -9,21 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-CNN_EXPORT = """\
-# Export predictions with patient and ECG IDs in the original test order.
-test_records = records.iloc[index["test"]]
-test_probabilities = RUNS["seed42"]["probabilities"]
-assert test_probabilities.shape == Y_test.shape == (len(test_records), len(CLASSES))
-np.testing.assert_array_equal(test_records[list(CLASSES)].to_numpy(), Y_test)
-assert np.isfinite(test_probabilities).all()
-predictions_cnn = test_records[["ecg_id", "patient_id"]].reset_index(drop=True).copy()
-for i, label in enumerate(CLASSES):
-    predictions_cnn[f"true_{label}"] = Y_test[:, i].astype(int)
-    predictions_cnn[f"prob_{label}"] = test_probabilities[:, i]
-predictions_cnn.to_csv(OUT / "predictions_test_seed42.csv", index=False)
-print("Predictions with IDs:", OUT / "predictions_test_seed42.csv")
-"""
-
 
 def execute_copy(root: Path, destination: Path, name: str, kernel_dir: Path, timeout: int) -> None:
     import nbformat
@@ -71,7 +56,8 @@ def execute_copy(root: Path, destination: Path, name: str, kernel_dir: Path, tim
                     '.set_index("split").loc["test", ["ROC-AUC", "AP", "F1"]].to_dict()'
                 )
                 cell.source = "\n".join(lines)
-        notebook.cells.append(nbformat.v4.new_code_cell(CNN_EXPORT))
+    if name in ("ML_baseline_feedback.ipynb", "ML_error_analysis.ipynb"):
+        notebook.cells.insert(1, nbformat.v4.new_code_cell("CHECKPOINT3_FRESH = True"))
     target = destination / name
     client = NotebookClient(
         notebook,
@@ -100,7 +86,12 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=0, help="Seconds per cell; 0 means no limit")
     args = parser.parse_args()
     root = args.root.resolve()
-    names = ("ML_baseline.ipynb", "ML_cnn.ipynb", "ML_error_analysis.ipynb")
+    names = (
+        "ML_baseline.ipynb",
+        "ML_cnn.ipynb",
+        "ML_baseline_feedback.ipynb",
+        "ML_error_analysis.ipynb",
+    )
     required = [root / "notebooks" / name for name in names]
     required.append(root / "data/raw/ptb-xl/ptbxl_database.csv")
     if args.augmentations:
