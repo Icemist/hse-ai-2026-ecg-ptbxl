@@ -5,9 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class _Response(BaseModel):
-    """Stand-in for service.main.ForwardResponse with hand-picked values."""
+    """Response with hand-picked values for database and filtering tests."""
 
     model_version: str = "test-v1"
     probabilities: dict[str, float]
@@ -38,14 +37,18 @@ def _insert(
     probabilities: dict[str, float],
     labels: list[str],
     *,
+    created_at: datetime,
     version: str = "test-v1",
 ) -> Prediction:
     with get_sessionmaker()() as session:
-        return save_prediction(
+        prediction = save_prediction(
             session,
             response=_Response(model_version=version, probabilities=probabilities, labels=labels),
             user_id=1,
         )
+        prediction.created_at = created_at
+        session.commit()
+        return prediction
 
 
 @pytest.fixture()
@@ -121,9 +124,9 @@ def test_rows_and_links_are_written(client: TestClient) -> None:
 
 
 def test_pagination(client: TestClient) -> None:
-    for _ in range(5):
-        _insert({"NORM": 0.9, "MI": 0.2}, ["NORM"])
-        time.sleep(0.002)
+    start = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    for i in range(5):
+        _insert({"NORM": 0.9, "MI": 0.2}, ["NORM"], created_at=start + timedelta(seconds=i))
 
     first = client.get("/history", params={"limit": 2, "offset": 0}).json()
     second = client.get("/history", params={"limit": 2, "offset": 2}).json()
@@ -145,11 +148,20 @@ def test_pagination(client: TestClient) -> None:
 
 
 def test_filters(client: TestClient) -> None:
-    _insert({"NORM": 0.95, "MI": 0.1}, ["NORM"], version="v1")
-    time.sleep(0.005)
-    moment = datetime.now(UTC)
-    _insert({"MI": 0.8, "CD": 0.6}, ["MI", "CD"], version="v1")
-    _insert({"HYP": 0.4}, [], version="v2")
+    moment = datetime(2026, 1, 2, 12, tzinfo=UTC)
+    _insert(
+        {"NORM": 0.95, "MI": 0.1},
+        ["NORM"],
+        created_at=moment - timedelta(hours=1),
+        version="v1",
+    )
+    _insert(
+        {"MI": 0.8, "CD": 0.6},
+        ["MI", "CD"],
+        created_at=moment + timedelta(hours=1),
+        version="v1",
+    )
+    _insert({"HYP": 0.4}, [], created_at=moment + timedelta(hours=2), version="v2")
 
     by_version = client.get("/history", params={"model_version": "v2"}).json()
     assert by_version["total"] == 1
@@ -177,10 +189,51 @@ def test_filters(client: TestClient) -> None:
     assert before["total"] == 1
 
 
+@pytest.mark.parametrize("order", ["asc", "desc"])
+def test_filtering_precedes_pages_and_equal_dates_keep_exact_order(
+    client: TestClient, order: str
+) -> None:
+    start = datetime(2026, 1, 3, 12, tzinfo=UTC)
+    first = _insert({"MI": 0.85}, ["MI"], created_at=start, version="v1")
+    _insert({"MI": 0.95}, ["MI"], created_at=start, version="other-version")
+    second = _insert({"MI": 0.9}, ["MI"], created_at=start, version="v1")
+    _insert({"CD": 0.95}, ["CD"], created_at=start, version="v1")
+    third = _insert({"MI": 0.8}, ["MI"], created_at=start + timedelta(seconds=1), version="v1")
+    fourth = _insert({"MI": 0.89}, ["MI"], created_at=start + timedelta(seconds=1), version="v1")
+    _insert({"MI": 0.6}, ["MI"], created_at=start, version="v1")
+    _insert({"MI": 0.9}, ["MI"], created_at=start - timedelta(days=1), version="v1")
+    expected = [first.id, second.id, third.id, fourth.id]
+    if order == "desc":
+        expected.reverse()
+    query = {
+        "model_version": "v1",
+        "label": "MI",
+        "min_probability": "0.75",
+        "created_from": start.isoformat(),
+        "created_to": (start + timedelta(seconds=1)).isoformat(),
+        "order": order,
+        "limit": "2",
+    }
+    pages = []
+    for offset in (0, 2):
+        response = client.get("/history", params={**query, "offset": str(offset)})
+        assert response.status_code == 200
+        page = response.json()
+        assert page["total"] == 4
+        assert [row["id"] for row in page["items"]] == expected[offset : offset + 2]
+        assert page["has_next"] is (offset == 0)
+        pages.append(page)
+    assert [row["id"] for page in pages for row in page["items"]] == expected
+    assert client.get("/history", params={**query, "offset": "0"}).json() == pages[0]
+    empty = client.get("/history", params={**query, "offset": "4"}).json()
+    assert empty["items"] == [] and empty["total"] == 4 and empty["has_next"] is False
+
+
 @pytest.mark.parametrize(
     "params",
     [
         {"limit": 0},
+        {"limit": -1},
         {"limit": 101},
         {"offset": -1},
         {"min_probability": 1.5},

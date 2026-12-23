@@ -7,6 +7,32 @@ from fastapi.testclient import TestClient
 from ecg_ptbxl.baseline import CLASSES, FEATURES, make_model, save_model
 
 
+def test_openapi_keeps_typed_requests_responses_and_jwt(tmp_path):
+    from service.main import create_app
+
+    schema = create_app(tmp_path / "unused-model.pkl").openapi()
+    responses = {
+        ("/register", "post", "201"): "UserOut",
+        ("/token", "post", "200"): "TokenResponse",
+        ("/forward", "post", "200"): "ForwardResponse",
+        ("/info", "get", "200"): "InfoResponse",
+        ("/health", "get", "200"): "HealthResponse",
+        ("/history", "get", "200"): "HistoryPage",
+        ("/history", "delete", "200"): "DeletedHistory",
+        ("/stats", "get", "200"): "ServiceStats",
+    }
+    for (path, method, status), name in responses.items():
+        body = schema["paths"][path][method]["responses"][status]["content"]["application/json"]
+        assert body["schema"] == {"$ref": f"#/components/schemas/{name}"}
+    for path, name in [("/register", "RegisterRequest"), ("/forward", "ForwardRequest")]:
+        body = schema["paths"][path]["post"]["requestBody"]["content"]["application/json"]
+        assert body["schema"] == {"$ref": f"#/components/schemas/{name}"}
+    flow = schema["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"]["password"]
+    assert flow["tokenUrl"] == "/token"
+    for path, method in [("/forward", "post"), ("/history", "get"), ("/history", "delete")]:
+        assert schema["paths"][path][method]["security"] == [{"OAuth2PasswordBearer": []}]
+
+
 def test_info_forward_and_validation(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     from service.main import create_app

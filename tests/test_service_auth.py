@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -19,7 +20,7 @@ from ecg_ptbxl.baseline import FEATURES, MODEL_VERSION, make_model, save_model
 from service.auth import jwt_secret
 from service.db import get_db, get_engine
 from service.main import create_app
-from service.models import Base
+from service.models import Base, Prediction, PredictionLabel
 
 SIGNAL = {"signal": [[0.0] * 12 for _ in range(1000)]}
 PROTECTED = [("POST", "/forward"), ("GET", "/history"), ("DELETE", "/history")]
@@ -57,6 +58,16 @@ def _register(client: TestClient, email: str) -> tuple[int, dict[str, str]]:
     assert set(token) == {"access_token", "token_type"}
     assert token["token_type"] == "bearer"
     return int(body["id"]), {"Authorization": f"Bearer {token['access_token']}"}
+
+
+def test_issued_jwt_contains_user_id_and_expiry(client: TestClient) -> None:
+    user_id, headers = _register(client, "claims@example.com")
+    token = headers["Authorization"].removeprefix("Bearer ")
+    claims = jwt.decode(token, jwt_secret(), algorithms=["HS256"])
+    assert claims["sub"] == str(user_id)
+    assert isinstance(claims["exp"], int)
+    remaining = claims["exp"] - datetime.now(UTC).timestamp()
+    assert 0 < remaining <= 30 * 60
 
 
 @pytest.mark.parametrize(("method", "path"), PROTECTED)
@@ -126,6 +137,55 @@ def test_history_reading_and_deletion_are_limited_to_its_owner(client: TestClien
     assert {row["id"] for row in remaining["items"]} == bob_ids
     assert remaining["items"][0]["probabilities"] == bob_history["items"][0]["probabilities"]
     assert client.delete("/history", headers=alice).json() == {"deleted": 0}
+
+
+def test_refused_requests_keep_history_and_deletion_survives_app_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_path: Path
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'restart.db'}")
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    with TestClient(create_app(model_path)) as first_app:
+        alice_id, alice = _register(first_app, "alice-restart@example.com")
+        _, bob = _register(first_app, "bob-restart@example.com")
+        for headers in (alice, alice, bob):
+            assert first_app.post("/forward", json=SIGNAL, headers=headers).status_code == 200
+        alice_before = first_app.get("/history", headers=alice).json()
+        bob_before = first_app.get("/history", headers=bob).json()
+        expired = jwt.encode(
+            {"sub": str(alice_id), "exp": datetime(2020, 1, 1, tzinfo=UTC)},
+            jwt_secret(),
+            algorithm="HS256",
+        )
+        for headers in (
+            {},
+            {"Authorization": "Bearer not-a-jwt"},
+            {"Authorization": f"Bearer {expired}"},
+        ):
+            for method, path in PROTECTED:
+                response = first_app.request(
+                    method, path, headers=headers, json=SIGNAL if method == "POST" else None
+                )
+                assert response.status_code == 401
+                assert first_app.get("/history", headers=alice).json() == alice_before
+                assert first_app.get("/history", headers=bob).json() == bob_before
+        assert alice_before["total"] == 2 and bob_before["total"] == 1
+        deleted = first_app.delete("/history", headers=alice)
+        assert deleted.status_code == 200
+        assert deleted.json() == {"deleted": 2}
+        assert first_app.get("/history", headers=alice).json()["items"] == []
+        assert first_app.get("/history", headers=bob).json() == bob_before
+
+    # Close physical connections before constructing another app over the same file.
+    engine.dispose()
+    with TestClient(create_app(model_path)) as restarted_app:
+        alice_after = restarted_app.get("/history", headers=alice).json()
+        assert alice_after["total"] == 0 and alice_after["items"] == []
+        assert restarted_app.get("/history", headers=bob).json() == bob_before
+        with get_engine().connect() as connection:
+            assert connection.scalar(select(func.count()).select_from(Prediction)) == 1
+            assert connection.scalar(select(func.count()).select_from(PredictionLabel)) == 5
+    engine.dispose()
 
 
 def test_health_checks_loaded_model_and_database(client: TestClient) -> None:
