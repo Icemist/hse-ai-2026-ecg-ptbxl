@@ -17,6 +17,7 @@ down_revision = None
 branch_labels = None
 depends_on = None
 
+
 def upgrade() -> None:
     op.create_table(
         "predictions",
@@ -50,9 +51,7 @@ def upgrade() -> None:
         sa.Column("probability", sa.Float(), nullable=False),
         sa.Column("flagged", sa.Boolean(), nullable=False),
         sa.Column("position", sa.Integer(), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["prediction_id"], ["predictions.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["prediction_id"], ["predictions.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("prediction_id", "label"),
     )
     op.create_index(

@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -30,9 +30,11 @@ class Base(DeclarativeBase):
     о таблицах и отслеживать изменения их структуры.
     """
 
+
 def _utcnow() -> datetime:
     """Возвращает текущие дату и время в часовом поясе UTC."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
+
 
 class Prediction(Base):
     """Модель основной таблицы с информацией о предсказаниях."""
@@ -120,6 +122,4 @@ class PredictionLabel(Base):
     prediction: Mapped[Prediction] = relationship(back_populates="label_links")
 
     def __repr__(self) -> str:  # pragma: no cover — вспомогательный метод для отладки
-        return (
-            f"PredictionLabel(label={self.label!r}, probability={self.probability!r})"
-        )
+        return f"PredictionLabel(label={self.label!r}, probability={self.probability!r})"
