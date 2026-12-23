@@ -1,0 +1,16 @@
+метка,координаты,доступно,нет_пары,показано,0_доступно,1_доступно,0_показано,1_показано
+NORM,age_clean / height_clean,6807,14992,2000,3570,3237,1036,964
+NORM,age_clean / weight_clean,9264,12535,2000,4014,5250,876,1124
+NORM,height_clean / weight_clean,6745,15054,2000,3600,3145,1055,945
+MI,age_clean / height_clean,6807,14992,2000,5468,1339,1600,400
+MI,age_clean / weight_clean,9264,12535,2000,7787,1477,1682,318
+MI,height_clean / weight_clean,6745,15054,2000,5383,1362,1607,393
+STTC,age_clean / height_clean,6807,14992,2000,4993,1814,1487,513
+STTC,age_clean / weight_clean,9264,12535,2000,7340,1924,1578,422
+STTC,height_clean / weight_clean,6745,15054,2000,4910,1835,1460,540
+CD,age_clean / height_clean,6807,14992,2000,5323,1484,1574,426
+CD,age_clean / weight_clean,9264,12535,2000,7524,1740,1623,377
+CD,height_clean / weight_clean,6745,15054,2000,5232,1513,1529,471
+HYP,age_clean / height_clean,6807,14992,2000,5806,1001,1731,269
+HYP,age_clean / weight_clean,9264,12535,2000,8225,1039,1782,218
+HYP,height_clean / weight_clean,6745,15054,2000,5740,1005,1710,290
