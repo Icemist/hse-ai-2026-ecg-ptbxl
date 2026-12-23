@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from torch import nn
 from tqdm.auto import tqdm
 
 from ecg_ptbxl.baseline import CLASSES, LEADS, calculate_metrics
+from ecg_ptbxl.training_augmentations import AUGMENTATION_MODES, augment_normalized_batch
 
 SIGNAL_LENGTH = 1000
 SEEDS = (42, 7, 2024)
@@ -21,8 +23,10 @@ SEEDS = (42, 7, 2024)
 
 # ------------------------------------------------------------------ данные
 
-def load_signals(records: pd.DataFrame, data_dir: Path, cache: Path | None = None,
-                 verbose: bool = True) -> np.ndarray:
+
+def load_signals(
+    records: pd.DataFrame, data_dir: Path, cache: Path | None = None, verbose: bool = True
+) -> np.ndarray:
     """Сигналы (n, 1000, 12) в мВ и порядке отведений LEADS.
 
     Чтение 21 тыс. WFDB-файлов занимает минуты, поэтому результат кешируется в .npy.
@@ -50,8 +54,9 @@ def load_signals(records: pd.DataFrame, data_dir: Path, cache: Path | None = Non
     return signals
 
 
-def make_arrays(records: pd.DataFrame, data_dir: Path, cache: Path | None = None,
-                verbose: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+def make_arrays(
+    records: pd.DataFrame, data_dir: Path, cache: Path | None = None, verbose: bool = True
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     """X (n, 12, 1000) в формате свёртки, Y (n, 5), имена разбиений, статистики стандартизации.
 
     Стандартизация по среднему и std каждого отведения считается только на train.
@@ -72,6 +77,7 @@ def make_arrays(records: pd.DataFrame, data_dir: Path, cache: Path | None = None
 
 # ------------------------------------------------------------------ модель
 
+
 @dataclass(frozen=True)
 class TrainConfig:
     """Настройки для всех запусков"""
@@ -81,6 +87,9 @@ class TrainConfig:
     learning_rate: float = 1e-3
     weight_decay: float = 1e-4
     patience: int = 5
+
+
+DEFAULT_TRAIN_CONFIG = TrainConfig()
 
 
 def _conv_block(n_in: int, n_out: int, kernel: int) -> nn.Sequential:
@@ -108,7 +117,9 @@ class ECGNet(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.head(self.encoder(x))
 
+
 # ------------------------------------------------------------------ обучение и оценка
+
 
 def predict_array(model: nn.Module, X: np.ndarray, batch_size: int = 256) -> np.ndarray:
     """вероятности классов (n, 5) для сигналов (n, 12, 1000)"""
@@ -117,7 +128,7 @@ def predict_array(model: nn.Module, X: np.ndarray, batch_size: int = 256) -> np.
     outputs = []
     with torch.no_grad():
         for start in range(0, len(X), batch_size):
-            chunk = np.ascontiguousarray(X[start:start + batch_size])
+            chunk = np.ascontiguousarray(X[start : start + batch_size])
             outputs.append(torch.sigmoid(model(torch.from_numpy(chunk).to(device))).cpu().numpy())
     return np.concatenate(outputs).astype(np.float64)
 
@@ -127,14 +138,34 @@ def macro_metrics(y: np.ndarray, probabilities: np.ndarray) -> dict[str, float]:
     return calculate_metrics(y, probabilities)[["ROC-AUC", "AP", "F1"]].mean().to_dict()
 
 
-def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_val: np.ndarray,
-                config: TrainConfig = TrainConfig(), *, seed: int, fraction: float = 1.0,
-                device: str | None = None) -> tuple[nn.Module, pd.DataFrame, int]:
+def train_model(
+    X_train: np.ndarray,
+    Y_train: np.ndarray,
+    X_val: np.ndarray,
+    Y_val: np.ndarray,
+    config: TrainConfig = DEFAULT_TRAIN_CONFIG,
+    *,
+    seed: int,
+    fraction: float = 1.0,
+    device: str | None = None,
+    augmentation: str = "none",
+    scaler: Mapping[str, np.ndarray] | None = None,
+    augmentation_probability: float = 0.5,
+    epoch_callback: Callable[[dict[str, int | float]], None] | None = None,
+) -> tuple[nn.Module, pd.DataFrame, int]:
     """обучает модель на случайной доле train, возвращает лучшее по val macro ROC-AUC состояние.
     доля train - первая перестановка из rng(seed)
+    augmentation применяется только к train перед нормализацией со статистиками scaler.
+    Без аугментаций scaler не требуется; прежние вызовы сохраняют поведение.
     """
     if not 0.0 < fraction <= 1.0:
         raise ValueError("Доля train должна быть в интервале (0, 1]")
+    if augmentation not in AUGMENTATION_MODES:
+        raise ValueError(f"Неизвестный режим аугментации: {augmentation}")
+    if not 0 <= augmentation_probability <= 1:
+        raise ValueError("Вероятность аугментации должна быть от 0 до 1")
+    if augmentation != "none" and scaler is None:
+        raise ValueError("Для аугментации нужны mean/std из make_arrays")
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -143,8 +174,9 @@ def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_v
     subset = rng.permutation(len(X_train))[:n_subset]
 
     model = ECGNet().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate,
-                                  weight_decay=config.weight_decay)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay
+    )
     loss_fn = nn.BCEWithLogitsLoss()
 
     best = {"score": -np.inf, "epoch": 0, "state": None}
@@ -153,10 +185,23 @@ def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_v
         model.train()
         losses = []
         for start in range(0, n_subset, config.batch_size):
-            batch = subset[start:start + config.batch_size]
+            batch = subset[start : start + config.batch_size]
             if len(batch) < 2:  # BatchNorm требует больше одного примера
                 continue
-            signals = torch.from_numpy(X_train[batch]).to(device)
+            batch_values = X_train[batch]
+            if augmentation != "none":
+                assert scaler is not None
+                batch_values = augment_normalized_batch(
+                    batch_values,
+                    augmentation,
+                    scaler["mean"],
+                    scaler["std"],
+                    seed=seed,
+                    epoch=epoch,
+                    record_indices=batch,
+                    probability=augmentation_probability,
+                )
+            signals = torch.from_numpy(batch_values).to(device)
             logits = model(signals)
             loss = loss_fn(logits, torch.from_numpy(Y_train[batch]).to(device))
             optimizer.zero_grad()
@@ -166,6 +211,8 @@ def train_model(X_train: np.ndarray, Y_train: np.ndarray, X_val: np.ndarray, Y_v
 
         score = macro_metrics(Y_val, predict_array(model, X_val))["ROC-AUC"]
         history.append({"epoch": epoch, "loss": float(np.mean(losses)), "val_roc_auc": score})
+        if epoch_callback is not None:
+            epoch_callback(history[-1].copy())
         if score > best["score"]:
             best = {"score": score, "epoch": epoch, "state": copy.deepcopy(model.state_dict())}
         elif epoch - best["epoch"] >= config.patience:

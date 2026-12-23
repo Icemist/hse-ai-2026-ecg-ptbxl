@@ -12,6 +12,7 @@ from ecg_ptbxl.cnn import (
     train_model,
 )
 
+
 def synthetic_arrays(n: int = 24):
     rng = np.random.default_rng(0)
     X = rng.normal(size=(n, 12, SIGNAL_LENGTH)).astype(np.float32)
@@ -47,9 +48,11 @@ def test_training_returns_best_epoch_and_valid_probabilities():
 def test_same_seed_gives_same_result():
     X, Y = synthetic_arrays()
     config = TrainConfig(epochs=2, batch_size=8, patience=2)
-    first, _, _ = train_model(X[:16], Y[:16], X[16:], Y[16:], config, seed=42)
-    second, _, _ = train_model(X[:16], Y[:16], X[16:], Y[16:], config, seed=42)
-    np.testing.assert_allclose(predict_array(first, X[16:]), predict_array(second, X[16:]), rtol=1e-6)
+    first, _, _ = train_model(X[:16], Y[:16], X[16:], Y[16:], config, seed=42, device="cpu")
+    second, _, _ = train_model(X[:16], Y[:16], X[16:], Y[16:], config, seed=42, device="cpu")
+    np.testing.assert_allclose(
+        predict_array(first, X[16:]), predict_array(second, X[16:]), rtol=1e-6
+    )
 
 
 def test_fraction_takes_subset_of_train():

@@ -86,8 +86,8 @@ def create_app(model_path: Path | None = None) -> FastAPI:
     def forward(
         payload: ForwardRequest,
         request: Request,
-        user: User = Depends(current_user),  # noqa: B008
-        db: Session = Depends(get_db),
+        db: Annotated[Session, Depends(get_db)],
+        user: Annotated[User, Depends(current_user)],
     ) -> ForwardResponse:
         artifact = request.app.state.artifact
         probabilities = predict_signal(artifact, np.asarray(payload.signal, dtype=np.float64))
