@@ -25,7 +25,7 @@ def test_info_forward_and_validation(tmp_path, monkeypatch):
             "/register",
             json={"email": email, "password": password},
         )
-        assert registration.status_code == 200
+        assert registration.status_code == 201
 
         # Получаем JWT через эндпоинт входа.
         login = client.post(
