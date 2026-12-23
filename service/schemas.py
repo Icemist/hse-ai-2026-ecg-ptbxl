@@ -1,12 +1,47 @@
-"""Pydantic-схемы для работы с историей предсказаний (Pydantic v2)."""
+"""Pydantic-схемы запросов и ответов сервиса (Pydantic v2)."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, FiniteFloat, field_validator
 
 from .models import Prediction
+
+LeadRow = Annotated[list[FiniteFloat], Field(min_length=12, max_length=12)]
+ECGSignal = Annotated[list[LeadRow], Field(min_length=1000, max_length=1000)]
+Probability = Annotated[float, Field(ge=0, le=1)]
+
+
+class ForwardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal: ECGSignal = Field(description="1000 time samples x 12 leads, in mV")
+    sampling_rate: Literal[100] = 100
+
+
+class ForwardResponse(BaseModel):
+    model_version: str
+    probabilities: dict[str, Probability]
+    labels: list[str]
+    threshold: float
+
+
+class InfoResponse(BaseModel):
+    model_version: str
+    model_type: str
+    classes: list[str]
+    lead_order: list[str]
+    sampling_rate: int
+    input_shape: list[int]
+    units: str
+    threshold: float
+    disclaimer: str
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    model_version: str
 
 
 class PredictionOut(BaseModel):
