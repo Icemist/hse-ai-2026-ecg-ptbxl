@@ -1,249 +1,398 @@
-# Чекпоинт 4. Запуск сервиса
+# Чекпоинт 4. Ручная проверка сервиса
 
-Сервис использует логистическую регрессию из `notebooks/ML_baseline.ipynb`. На вход подаётся сигнал из 1000 отсчётов по 12 отведениям, частота 100 Гц, единицы mV. Порядок отведений: I, II, III, AVR, AVL, AVF, V1, V2, V3, V4, V5, V6. На выходе вероятности NORM, MI, STTC, CD и HYP, метки при пороге 0,5 и версия модели.
+Сервис принимает ЭКГ, получает прогноз логистической регрессии из ЧП3 и сохраняет его в личной истории пользователя. Эта последовательность показывает работу API через Swagger и PowerShell 5.1/7. Команды относятся к корню репозитория и отдельному Compose-проекту `ecg-checkpoint4-demo`.
 
-Все команды выполняются из корня клонированного репозитория. Подготовка Python и Docker описана в [setup.md](setup.md). Полный путь первого запуска: установить зависимости, скачать данные, получить файл модели, заполнить `.env`, запустить Compose, зарегистрироваться и отправить запрос.
+Все участники команды относятся к группе BASE. Шесть дополнений BASE сведены в таблицу в конце документа. `/stats` выполнен дополнительно к ним.
 
-## Подготовка модели
+## Данные и модель
 
-```bash
-uv sync --locked --extra service
-uv run --extra service python scripts/download_checkpoint2.py
-uv run --extra service jupyter lab
+Сервис использует `models/baseline.pkl`: модель `logreg-stat48-v1` на 48 статистических признаках. Этот файл создаёт [ML_baseline.ipynb](../notebooks/ML_baseline.ipynb). Расширенная LR и CNN из других исследований не подменяют модель API.
+
+Подготовка окружения, данных и ноутбука:
+
+```powershell
+uv sync --locked --extra service --no-group train
+uv run --locked --extra service --no-group train python scripts/download_checkpoint2.py
+uv run --locked --extra service --no-group train jupyter lab
 ```
 
-Выполните `notebooks/ML_baseline.ipynb` по порядку. Он обучает модель на тренировочных фолдах и сохраняет `models/baseline.pkl`. Если этот файл уже получен в ЧП3, можно использовать его. Сервис не запускает обучение.
+`ML_baseline.ipynb` обучает LR на тренировочных фолдах и сохраняет файл модели. Torch в этом ноутбуке и сервисе не используется; группа `train` здесь отключена. Загрузчик готовит `records100`, `ptbxl_database.csv` и `scp_statements.csv` в `data/raw/ptb-xl/`. Существующие данные и модель подходят для дальнейших шагов без повторного обучения.
 
-Загрузчик подготавливает полную версию `records100` в `data/raw/ptb-xl/`; нужны также `ptbxl_database.csv` и `scp_statements.csv`. Частота 500 Гц для сервиса не используется. Модель и исходные сигналы не входят в Git. Перед сборкой проверьте, что файл `models/baseline.pkl` существует; без него контейнер API не запустится.
-
-## Docker Compose
-
-Нужен работающий Docker с поддержкой Compose. Команды выполняются из корня репозитория.
-
-```bash
-cp .env.example .env
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+```powershell
+Test-Path models/baseline.pkl
+Test-Path data/raw/ptb-xl/ptbxl_database.csv
+Test-Path data/raw/ptb-xl/scp_statements.csv
 ```
 
-Впишите полученное значение в `JWT_SECRET` в `.env`. Выполните команду ещё раз и впишите новое значение в `POSTGRES_PASSWORD`. `token_urlsafe` даёт пароль, который можно передать в адрес подключения PostgreSQL без дополнительного кодирования. При другом пароле специальные символы в адресе подключения нужно кодировать.
+Ожидается три значения `True`. Модель и исходные сигналы остаются локальными файлами. Настройка Python, uv и Docker описана в [setup.md](setup.md).
 
-`MODEL_FILE` указывает на файл модели на хосте. По умолчанию это `./models/baseline.pkl`. Файл должен существовать до запуска.
+## Окружение и отдельный проект
 
-```bash
-docker compose up --build -d --wait
-docker compose ps
-curl http://localhost:8000/health
+В существующем `.env` сохраняются прежние значения. Следующий блок создаёт новый `.env` только при его отсутствии; секреты не печатаются в терминале.
+
+```powershell
+$Project = 'ecg-checkpoint4-demo'
+$Api = 'http://127.0.0.1:8000'
+$Utf8 = [System.Text.UTF8Encoding]::new($false)
+New-Item -ItemType Directory -Force outputs | Out-Null
+
+if (-not (Test-Path -LiteralPath .env)) {
+    $jwtSecret = uv run --locked --extra service --no-group train python -c "import secrets; print(secrets.token_urlsafe(32))"
+    $postgresPassword = uv run --locked --extra service --no-group train python -c "import secrets; print(secrets.token_urlsafe(32))"
+    $envText = "JWT_SECRET=$jwtSecret`nPOSTGRES_PASSWORD=$postgresPassword`nMODEL_FILE=./models/baseline.pkl`n"
+    [System.IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), $envText, $Utf8)
+    Remove-Variable jwtSecret, postgresPassword, envText
+}
 ```
 
-PostgreSQL доступен контейнеру API по внутренней сети, порт БД на хост не публикуется. API доступен на `http://localhost:8000`, Swagger UI на `http://localhost:8000/docs`. Compose ждёт готовности PostgreSQL; затем API применяет миграции Alembic и загружает модель. Код приложения выполняется от пользователя с UID 10001.
+Шаблон настроек находится в [.env.example](../.env.example). Пустые `JWT_SECRET` или `POSTGRES_PASSWORD` приводят к сообщению Compose о незаполненной настройке. `MODEL_FILE` указывает на существующий файл модели. `.env`, `outputs/`, данные и веса исключены из Git и контекста Docker. Пароль, созданный через `token_urlsafe`, подходит для адреса подключения PostgreSQL без дополнительного кодирования.
 
-Ожидаемый код `/health`: `200`. Ответ:
+```powershell
+docker compose -p $Project up --build -d --wait
+docker compose -p $Project ps
+```
+
+Ожидаются два работающих сервиса: `api` и `db`. Проект использует собственный том PostgreSQL. API опубликован только на `127.0.0.1:8000`; порт БД остаётся во внутренней сети. При занятом порте запуск сообщает об ошибке привязки.
+
+## Готовность и Swagger
+
+```powershell
+curl.exe -sS -i "$Api/health"
+curl.exe -sS -i "$Api/info"
+Start-Process "$Api/docs"
+```
+
+`GET /health` возвращает `200`:
 
 ```json
 {"status":"ok","model_version":"logreg-stat48-v1"}
 ```
 
-Команда миграции, которую выполняет контейнер при запуске:
+Это подтверждает загрузку модели и выполнение `SELECT 1` в БД. `/info` возвращает `200`, пять классов NORM, MI, STTC, CD, HYP, частоту 100 Гц, форму `[1000,12]`, единицы mV и порог 0,5.
 
-```bash
-alembic upgrade head
+В Swagger видны маршруты, схемы `ForwardRequest`, `ForwardResponse`, `HistoryPage`, `ErrorResponse` и параметры истории. `Try it out` для `/health` и `/info` даёт те же ответы. Кнопка **Authorize** показывает вход по email в поле username и паролю; секрет подписи JWT в это окно не передаётся.
+
+## Пользователи и токены
+
+Уникальные адреса позволяют повторять сценарий на сохранённом томе. У Alice домен намеренно записан как `EXAMPLE.COM`.
+
+```powershell
+$RunId = [Guid]::NewGuid().ToString('N').Substring(0, 10)
+$AliceMail = "alice-$RunId@EXAMPLE.COM"
+$AliceCanonical = "alice-$RunId@example.com"
+$BobMail = "bob-$RunId@example.com"
+$DemoPassword = [Guid]::NewGuid().ToString('N')
+
+$AliceJson = @{email=$AliceMail; password=$DemoPassword} | ConvertTo-Json -Compress
+$BobJson = @{email=$BobMail; password=$DemoPassword} | ConvertTo-Json -Compress
+[System.IO.File]::WriteAllText((Join-Path (Get-Location) 'outputs/alice-register.json'), $AliceJson, $Utf8)
+[System.IO.File]::WriteAllText((Join-Path (Get-Location) 'outputs/bob-register.json'), $BobJson, $Utf8)
+
+curl.exe -sS -o outputs/alice-created.json -w '%{http_code}\n' -H 'Content-Type: application/json' --data-binary '@outputs/alice-register.json' "$Api/register"
+curl.exe -sS -o outputs/bob-created.json -w '%{http_code}\n' -H 'Content-Type: application/json' --data-binary '@outputs/bob-register.json' "$Api/register"
+$Alice = Get-Content -Raw -Encoding UTF8 outputs/alice-created.json | ConvertFrom-Json
+$Bob = Get-Content -Raw -Encoding UTF8 outputs/bob-created.json | ConvertFrom-Json
+$Alice | Format-List id, email
+$Bob | Format-List id, email
 ```
 
-Если нужно применить миграции отдельно перед запуском API:
+Оба запроса выводят код `201`. В ответе Alice домен становится `example.com`; ID назначает БД, поэтому они не привязаны к числам 1 и 2. Повторный запрос с тем же email возвращает `409` и `{"detail":"User with this email already exists"}`:
 
-```bash
-docker compose up -d --wait db
-docker compose run --rm api alembic upgrade head
-docker compose up -d --wait api
+```powershell
+curl.exe -sS -i -H 'Content-Type: application/json' --data-binary '@outputs/alice-register.json' "$Api/register"
 ```
 
-На чистой БД миграции создают таблицы, но не добавляют пользователей или прогнозы. Начальные данные появляются через API: `/register` создаёт пользователя, `/forward` сохраняет первый прогноз. Отдельный скрипт заполнения БД не нужен. Повторный запуск `upgrade head` не очищает таблицы и не создаёт их заново.
+Токены хранятся в переменных PowerShell. Функция ниже возвращает строку токена, которую принимает присваивание; полный JWT не выводится.
 
-Миграции поддерживают и новую БД, и историю из версии без JWT. Прежние записи и связанные вероятности сохраняются с `user_id=NULL`: владелец тогда не записывался. Они остаются в БД, но не появляются ни в чьей личной истории и не удаляются через `DELETE /history`. Новые вызовы `/forward` всегда сохраняют текущего пользователя из JWT.
+```powershell
+function Get-DemoToken {
+    param([string]$Email)
+    $Reply = Invoke-RestMethod -Method Post -Uri "$Api/token" -ContentType 'application/x-www-form-urlencoded' -Body @{username=$Email; password=$DemoPassword}
+    $Reply.access_token
+}
 
-Исправлена миграция `4ffc023ebf3c`, чтобы можно было обновить заполненную `0001_create_predictions`. Новая миграция `b91a6f2d8e40` обновляет также базы, в которых прежняя версия `4ffc023ebf3c` уже создала обязательный `user_id`. Перед обновлением сохраните резервную копию БД. Обычная команда остаётся `alembic upgrade head`.
-
-Автоматического назначения владельцев старым записям нет. Если их понадобится включить в личную историю, сначала нужно установить владельцев по надёжному источнику; один факт входа в сервис этого не определяет. Откат к обязательному `user_id` при наличии анонимных записей останавливается с объяснением и сохраняет данные. Удаление пользователей и сведений о владельцах при откате заполненной БД также запрещено.
-
-Остановка с сохранением БД:
-
-```bash
-docker compose down
+$TokenA = Get-DemoToken $AliceMail
+$TokenACanonical = Get-DemoToken $AliceCanonical
+$TokenB = Get-DemoToken $BobMail
 ```
 
-Логи запуска:
+Оба варианта адреса Alice дают `200`. Ответ имеет поля `access_token` и `token_type="bearer"`. Два вызова `/token` могут вернуть разные строки для одного пользователя. `sub` содержит ID пользователя, `exp` задаёт срок 30 минут. Приём JWT проверяет подпись, наличие обоих полей и срок действия.
 
-```bash
-docker compose logs api
-docker compose logs db
+Неверный формат email и неправильный пароль возвращают `401` с одинаковым сообщением:
+
+```powershell
+curl.exe -sS -i --data-urlencode 'username=not-an-email' --data-urlencode 'password=wrong-password' "$Api/token"
+curl.exe -sS -i --data-urlencode "username=$AliceCanonical" --data-urlencode 'password=wrong-password' "$Api/token"
 ```
 
-Dockerfile также сохраняет образ для разработки. Команда `docker build -t ecg-ptbxl .` собирает его с Jupyter и инструментами проверок, как описано в `setup.md`. Compose выбирает отдельный target `service`, которому PyTorch и Jupyter не требуются.
+В Swagger окно **Authorize** использует значения `$AliceMail` и `$DemoPassword`. Копирование одного значения в буфер через `Set-Clipboard -Value $DemoPassword` позволяет вставить пароль без печати в терминале. Пароль и токены относятся к локальным демопользователям.
 
-## Как обрабатывается запрос
+## Реальная ЭКГ и локальная модель
 
-Для `POST /forward` цепочка проходит через следующие файлы:
+Экспорт использует ЭКГ №9 из тестового фолда. Формат запроса: 1000 отсчётов по 12 отведениям в mV, `sampling_rate=100`.
 
-1. [service/main.py](../service/main.py) создаёт приложение, загружает модель один раз при старте и подключает маршруты.
-2. [service/schemas.py](../service/schemas.py) описывает `ForwardRequest` и `ForwardResponse`. Pydantic проверяет размер сигнала, частоту и конечность чисел; FastAPI показывает эти схемы в `/docs`.
-3. [service/routes.py](../service/routes.py) получает пользователя через `Depends(current_user)` и сессию БД через `Depends(get_db)`. `current_user` проверяет JWT и наличие пользователя, а `get_db` открывает сессию на запрос и закрывает её после ответа.
-4. `predict_signal` из [ecg_ptbxl.baseline](../src/ecg_ptbxl/baseline.py) извлекает 48 признаков и вызывает сохранённую модель. Здесь находится расчёт предсказания, а не работа с HTTP или БД.
-5. [service/predictions.py](../service/predictions.py) сохраняет ответ и `user_id` через ORM-модели из [service/models.py](../service/models.py), затем делает `commit`. Подключение SQLAlchemy задаётся в [service/db.py](../service/db.py).
+```powershell
+uv run --locked --extra service --no-group train python scripts/export_api_example.py --ecg-id 9 --output outputs/api_request.json
 
-Маршруты истории и авторизации находятся в `service/history.py` и `service/auth.py`. Каждый прикладной маршрут имеет Pydantic-схему ответа; параметры фильтрации и пагинации описаны через типы и `Query`. Изменение расположения файлов не меняет формат HTTP-запросов и ответов.
-
-## Пример запросов
-
-Ниже команды для Bash. В PowerShell используйте `curl.exe` и присвойте токен переменной `$TOKEN`.
-
-Регистрация:
-
-```bash
-curl -X POST http://localhost:8000/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"demo@example.com","password":"local-demo-password"}'
+1..3 | ForEach-Object {
+    curl.exe -sS -o outputs/alice-forward.json -w '%{http_code}\n' -H "Authorization: Bearer $TokenA" -H 'Content-Type: application/json' --data-binary '@outputs/api_request.json' "$Api/forward"
+}
+curl.exe -sS -o outputs/bob-forward.json -w '%{http_code}\n' -H "Authorization: Bearer $TokenB" -H 'Content-Type: application/json' --data-binary '@outputs/api_request.json' "$Api/forward"
+$ForwardA = Get-Content -Raw -Encoding UTF8 outputs/alice-forward.json | ConvertFrom-Json
+$ForwardA | ConvertTo-Json -Depth 6
 ```
 
-Успешная регистрация возвращает `201`, повторный email `409`, неверные поля `422`.
-
-Для первого пользователя в новой БД ожидается:
+Ожидается четыре кода `200`, три записи Alice и одна Bob. Каждый вызов сохраняется отдельно, в том числе при повторной отправке одной ЭКГ. Пример ответа проверенной модели, вероятности округлены:
 
 ```json
-{"id":1,"email":"demo@example.com"}
+{"model_version":"logreg-stat48-v1","probabilities":{"NORM":0.563161,"MI":0.450930,"STTC":0.522050,"CD":0.228083,"HYP":0.171341},"labels":["NORM","STTC"],"threshold":0.5}
 ```
 
-При повторной регистрации того же email ответ `409`:
+Повторное обучение может изменить вероятности. Следующее сравнение использует тот же локальный файл модели и тот же JSON, поэтому проверяет передачу данных и результат инференса без привязки к округлённому примеру:
 
-```json
-{"detail":"User with this email already exists"}
+```powershell
+@'
+import json
+import os
+from pathlib import Path
+import numpy as np
+from ecg_ptbxl.baseline import load_model, predict_signal
+request = json.loads(Path('outputs/api_request.json').read_text(encoding='utf-8-sig'))
+actual = json.loads(Path('outputs/alice-forward.json').read_text(encoding='utf-8-sig'))
+model_path = Path(os.environ.get('MODEL_FILE') or 'models/baseline.pkl')
+expected = predict_signal(load_model(model_path), np.asarray(request['signal']))
+difference = max(abs(expected[k] - actual['probabilities'][k]) for k in expected)
+print({'max_probability_difference': difference})
+assert difference < 1e-7
+'@ | uv run --locked --env-file .env --extra service --no-group train python -
 ```
 
-Получение токена (поле `username` содержит email):
+Ожидается разница менее `1e-7`. Команда читает `MODEL_FILE` из того же `.env`, что Compose, и сохраняет существующую настройку пути. Порядок отведений в JSON совпадает с `/info`: I, II, III, AVR, AVL, AVF, V1, V2, V3, V4, V5, V6.
 
-```bash
-curl -X POST http://localhost:8000/token \
-  -H 'Content-Type: application/x-www-form-urlencoded' \
-  --data-urlencode 'username=demo@example.com' \
-  --data-urlencode 'password=local-demo-password'
+## Валидация запроса
+
+Здесь токен Alice действителен, а сигнал содержит только один отсчёт. JSON передаётся файлом, что сохраняет кавычки в PowerShell 5.1 и 7.
+
+```powershell
+$BadJson = '{"signal":[[0,0,0,0,0,0,0,0,0,0,0,0]],"sampling_rate":100}'
+[System.IO.File]::WriteAllText((Join-Path (Get-Location) 'outputs/bad-request.json'), $BadJson, $Utf8)
+curl.exe -sS -i -H "Authorization: Bearer $TokenA" -H 'Content-Type: application/json' --data-binary '@outputs/bad-request.json' "$Api/forward"
 ```
 
-Скопируйте значение `access_token` из ответа:
+Ожидается `422`: `detail` содержит список нарушений с `loc=["body","signal"]`. Предсказание не сохраняется. В `/docs` тот же пример доступен через `Try it out` у `/forward` после Authorize. Без действующего JWT этот маршрут возвращает `401` ещё до вызова модели.
 
-```json
-{"access_token":"<выданный JWT>","token_type":"bearer"}
+## Владельцы, фильтр и две страницы
+
+Функция читает личную историю. Значение по умолчанию содержит до 100 строк в порядке от старых к новым.
+
+```powershell
+function Get-DemoHistory {
+    param([string]$Token, [string]$Query = 'order=asc&limit=100&offset=0')
+    curl.exe -sS -H "Authorization: Bearer $Token" "$Api/history?$Query" | ConvertFrom-Json
+}
+$BeforeA = Get-DemoHistory $TokenA
+$BeforeB = Get-DemoHistory $TokenB
+$BeforeA | Select-Object total, limit, offset, has_next
+$BeforeB | Select-Object total, limit, offset, has_next
+
+$CountsSql = "SELECT u.id, count(DISTINCT p.id) AS predictions, count(l.label) AS labels FROM users u LEFT JOIN predictions p ON p.user_id=u.id LEFT JOIN prediction_labels l ON l.prediction_id=p.id WHERE u.id IN ($($Alice.id),$($Bob.id)) GROUP BY u.id ORDER BY u.id"
+docker compose -p $Project exec -T db psql -U ecg -d ecg -c $CountsSql
 ```
 
-Код успешного входа: `200`; неверный email или пароль возвращает `401`. JWT содержит `sub` с идентификатором пользователя и `exp` со сроком действия. Оба поля обязательны при проверке токена. Токен действует 30 минут. Строка в угловых скобках в примере заменяется реальным токеном из ответа.
+Ожидаются `total=3` у Alice и `total=1` у Bob. SQL показывает для Alice три прогноза и 15 строк меток, для Bob один прогноз и пять строк меток. Запрос ограничен ID этих двух пользователей, поэтому прежние записи тома не влияют на результат. Одна и та же ЭКГ не объединяет истории пользователей.
 
-```bash
-TOKEN='вставьте access_token'
+```powershell
+$Query = 'model_version=logreg-stat48-v1&order=asc&limit=2'
+if (@($ForwardA.labels).Count -gt 0) {
+    $Label = [Uri]::EscapeDataString([string]$ForwardA.labels[0])
+    $Query += "&label=$Label&min_probability=0.5"
+}
+$Page1 = Get-DemoHistory $TokenA "$Query&offset=0"
+$Page2 = Get-DemoHistory $TokenA "$Query&offset=2"
+$Page1.items | Select-Object id, created_at, labels
+$Page2.items | Select-Object id, created_at, labels
+$AllIds = @($Page1.items.id) + @($Page2.items.id)
+if (($AllIds -join ',') -ne ($BeforeA.items.id -join ',')) { throw 'Pagination mismatch' }
+Get-DemoHistory $TokenA "$Query&offset=3"
+Get-DemoHistory $TokenA 'model_version=unknown&limit=2&offset=0'
 ```
 
-Подготовьте JSON с одной ЭКГ из тестового фолда локального PTB-XL и отправьте его модели:
+Фильтр применяется до пагинации. В первых двух страницах находятся все три ID Alice без повторов и пропусков; `has_next` равен `true`, затем `false`. Страница с `offset=3` содержит `items=[]`, сохраняя `total=3`; неизвестная версия даёт `total=0` и `items=[]`. При одинаковых датах дополнительный порядок задаёт `id`.
 
-```bash
-uv run --extra service python scripts/export_api_example.py --output outputs/api_request.json
-curl -X POST http://localhost:8000/forward \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data-binary @outputs/api_request.json
+`min_probability` относится только к меткам, прошедшим порог модели. Поэтому положительный пример использует метку из фактического `labels`, а не произвольный класс. Остальные параметры: `created_from`, `created_to` в ISO 8601 и `order=desc`. Для дат подходит суффикс `Z`; значение с `+00:00` передаётся через URL-кодирование.
+
+```powershell
+curl.exe -sS -i -H "Authorization: Bearer $TokenA" "$Api/history?limit=0"
+curl.exe -sS -i -H "Authorization: Bearer $TokenA" "$Api/history?limit=-1"
+curl.exe -sS -i -H "Authorization: Bearer $TokenA" "$Api/history?offset=-1"
 ```
 
-Ожидаемый код `/forward`: `200`. Ответ содержит `model_version="logreg-stat48-v1"`, пять чисел в `probabilities` с ключами NORM, MI, STTC, CD, HYP, список `labels` и `threshold=0.5`. Вероятности и выбранные метки зависят от записи ЭКГ; скрипт экспорта печатает её `ecg_id` и `patient_id`. Число отсчётов, отведений и частота проверяются при разборе запроса. Для неверного формата возвращается `422`, для запроса без действующего токена `401`.
+Ожидается `422` для каждого запроса.
 
-Просмотр личной истории и фильтрация:
+## Отказ JWT сохраняет заполненную историю
 
-```bash
-curl 'http://localhost:8000/history?limit=10&offset=0' \
-  -H "Authorization: Bearer $TOKEN"
-curl 'http://localhost:8000/history?label=MI&min_probability=0.7' \
-  -H "Authorization: Bearer $TOKEN"
+До проверок обе истории сохраняются в памяти для сравнения. Отрицательные HTTP-ответы обрабатывает `curl.exe`: в отличие от `Invoke-RestMethod`, он выводит код и JSON, не прерывая последовательность из-за `401`.
+
+```powershell
+$BeforeAJson = $BeforeA | ConvertTo-Json -Depth 12 -Compress
+$BeforeBJson = $BeforeB | ConvertTo-Json -Depth 12 -Compress
+curl.exe -sS -i -X DELETE "$Api/history"
+curl.exe -sS -i -X DELETE -H 'Authorization: Bearer invalid' "$Api/history"
+
+$Expired = @"
+import jwt
+from service.auth import jwt_secret
+print(jwt.encode({'sub':str($($Alice.id)),'exp':1},jwt_secret(),algorithm='HS256'))
+"@ | docker compose -p $Project exec -T api python -
+curl.exe -sS -i -X DELETE -H "Authorization: Bearer $Expired" "$Api/history"
+
+$AfterAJson = Get-DemoHistory $TokenA | ConvertTo-Json -Depth 12 -Compress
+$AfterBJson = Get-DemoHistory $TokenB | ConvertTo-Json -Depth 12 -Compress
+if ($AfterAJson -ne $BeforeAJson -or $AfterBJson -ne $BeforeBJson) { throw 'History changed after 401' }
 ```
 
-Ответ содержит `items`, `total`, `limit`, `offset`, `has_next`. Поддерживаются фильтры по версии модели, предсказанной метке, вероятности, начальной и конечной дате; `order=asc` меняет порядок сортировки. Пользователь видит только свои записи.
+Все три удаления возвращают `401`, обе истории остаются прежними. Истёкший тестовый JWT подписан внутри собственного контейнера с `exp=1`; время Windows, код сервиса и срок обычных токенов не меняются. Переменная `$Expired` принимает результат без печати, секрет подписи не выводится. `GET /history` и `POST /forward` используют ту же проверку JWT.
 
-Для нового пользователя до первого `/forward` запрос с `limit=10&offset=0` возвращает `200`:
+## Статистика вызовов
 
-```json
-{"items":[],"total":0,"limit":10,"offset":0,"has_next":false}
+```powershell
+$Stats = curl.exe -sS "$Api/stats" | ConvertFrom-Json
+$Stats | Select-Object total_calls, uptime_seconds, sample_limit
+$Stats.latency
+$Stats.routes | Where-Object { $_.path -eq '/forward' } | ConvertTo-Json -Depth 6
 ```
 
-Фильтры применяются до ограничения страницы. При одинаковой дате записи дополнительно упорядочены по `id`. Для последовательных страниц передайте, например, `limit=2&offset=0`, затем `limit=2&offset=2` с теми же фильтрами и порядком. `limit<=0` или `offset<0` возвращают `422`; страница за концом списка содержит `items=[]`. Между этими запросами не следует добавлять или удалять записи, если нужно получить один неизменный список.
+Счётчики содержат успешные запросы и ошибки `401/422`. Квантили p50/p95/p99 измеряются в миллисекундах по последним 2048 ответам; счётчики вызовов не ограничены этим окном. Время включает обработку запроса сервисом, модель и БД. `/health` и `/stats` не учитываются, а `/docs`, `/openapi.json`, регистрация и вход учитываются. Поэтому `total_calls` зависит и от действий в браузере.
 
-Статистика вызовов:
+## Удаление своей истории и перезапуск
 
-```bash
-curl http://localhost:8000/stats
+```powershell
+curl.exe -sS -i -X DELETE -H "Authorization: Bearer $TokenA" "$Api/history"
+Get-DemoHistory $TokenA
+$BobAfterDelete = Get-DemoHistory $TokenB
+if (($BobAfterDelete | ConvertTo-Json -Depth 12 -Compress) -ne $BeforeBJson) { throw 'Bob history changed' }
+docker compose -p $Project exec -T db psql -U ecg -d ecg -c $CountsSql
+
+docker compose -p $Project down
+docker compose -p $Project up -d --wait --no-build
+curl.exe -sS "$Api/stats"
 ```
 
-Статистика хранится в памяти процесса и сбрасывается при перезапуске API. История предсказаний хранится в PostgreSQL. API запускается с одним worker, чтобы статистика всех запросов собиралась в одном процессе. Время ответа включает обработку запроса сервисом; это не отдельный замер скорости модели.
+Ожидается `200` и `{"deleted":3}`; у Alice пустая история и ноль строк меток, у Bob остаётся один прогноз с пятью строками меток. Перезапуск сохраняет тот же том. Первым API-запросом после запуска здесь является `/stats`: ожидается `total_calls=0`, поскольку проверки готовности его не увеличивают.
 
-В `/stats` возвращаются общее число вызовов, счётчики HTTP-кодов по маршрутам и p50/p95/p99 времени ответа в миллисекундах. Счётчики учитывают все вызовы с момента запуска; квантили считаются по последним 2048 измерениям. Запросы `/health` и `/stats` не учитываются.
+Следующее чтение подтверждает сохранность удаления и чужого прогноза:
 
-Удаление личной истории:
-
-```bash
-curl -X DELETE http://localhost:8000/history \
-  -H "Authorization: Bearer $TOKEN"
+```powershell
+$AfterRestartA = Get-DemoHistory $TokenA
+$AfterRestartB = Get-DemoHistory $TokenB
+if ($AfterRestartA.total -ne 0) { throw 'Deleted records returned' }
+if (($AfterRestartB | ConvertTo-Json -Depth 12 -Compress) -ne $BeforeBJson) { throw 'Bob history was not preserved' }
+docker compose -p $Project exec -T db psql -U ecg -d ecg -c $CountsSql
+curl.exe -sS -i -X DELETE -H "Authorization: Bearer $TokenA" "$Api/history"
 ```
 
-Этот запрос удаляет все предсказания текущего пользователя и связанные вероятности классов. Записи других пользователей сохраняются.
+Повторное удаление возвращает `200` и `{"deleted":0}`. Если между входом и чтением прошло более 30 минут, токен даёт `401`; новое присваивание `$TokenA = Get-DemoToken $AliceMail` и аналогичное для Bob обновляют авторизацию, сохраняя пользователей и историю. Эти запросы уже увеличивают `/stats`.
 
-Если после регистрации был сделан один прогноз, ожидается код `200` и ответ:
+## Пользователь контейнера, миграции и таблицы
 
-```json
-{"deleted":1}
+```powershell
+docker compose -p $Project exec -T api id -u
+docker compose -p $Project exec -T api alembic current
+docker compose -p $Project exec -T db psql -U ecg -d ecg -c '\dt'
 ```
 
-Следующий `GET /history` для этого пользователя вернёт пустой `items` и `total=0`, в том числе после перезапуска API с той же БД. Повторное удаление вернёт `{"deleted":0}`. Без JWT, с неверным или истёкшим токеном запрос возвращает `401` и сохраняет данные. Запрос без токена можно проверить отдельно:
+Ожидаются UID `10001`, ревизия `b91a6f2d8e40 (head)` и таблицы:
 
-```bash
-curl -i -X DELETE http://localhost:8000/history
-```
-
-В Swagger UI сначала зарегистрируйтесь через `/register`, затем нажмите **Authorize**, введите email в поле username и пароль. После получения токена можно вызвать защищённые маршруты.
-
-Swagger также описывает ошибки со схемой `ErrorResponse`: `401` для `/token` и защищённых маршрутов, `409` для повторной регистрации и `503` при недоступности БД в `/health`. Их JSON имеет поле `detail` со строкой. Для автоматических ошибок валидации `422` FastAPI использует стандартную схему `HTTPValidationError`, где `detail` содержит список нарушений.
-
-## Проверки
-
-```bash
-uv sync --locked --extra service
-uv run --extra service ruff check .
-uv run --extra service ruff format --check .
-uv run --extra service mypy
-uv run --extra service pytest -q
-```
-
-Тесты API используют временную БД и небольшую тестовую модель. Их результаты подтверждают работу приложения и форматов запросов; качество обученной модели оценивается отдельно в ЧП3.
-
-Сервисные проверки можно выполнить отдельно от экспериментов с моделями:
-
-```bash
-uv run --extra service pytest -q tests/test_auth.py tests/test_history.py tests/test_model_api.py tests/test_service_auth.py tests/test_stats.py tests/test_legacy_migration.py
-```
-
-24.12.2026 после объединения с принятой частью Ирины в ветке PR №19 на Windows прошли 87 тестов, в том числе 53 проверки сервиса и миграций по команде выше. Ruff, проверка форматирования и mypy для сервиса и миграций завершились без ошибок.
-
-24.12.2026 Docker Compose собрал и запустил отдельный проект `ecg-followup-check` с PostgreSQL на тестовом томе. После добавления обязательной проверки `sub` и `exp` выполнена повторная сборка с тем же томом и новыми тестовыми пользователями. Проверены UID 10001, соответствие миграций ORM, `/docs` и схемы OpenAPI. Для реальной ЭКГ `ecg_id=9` максимальная разница вероятностей между API и локальным вызовом модели составила менее `1.6e-15`.
-
-После закрытия C4-05, C4-06 и C4-R1 Compose проверен повторно. Вход с исходным `EXAMPLE.COM` и нормализованным email прошёл; схемы ошибок соответствовали ответам. Основной тестовый том обновлён с прежней `4ffc023ebf3c` и обязательного `user_id` до `b91a6f2d8e40`. В отдельной временной PostgreSQL БД проверен переход заполненной `0001`: все прежние поля и метки сохранились, владельцы остались неизвестными, два пользователя не получили доступа к анонимным записям. Удаление своей истории и пересоздание контейнеров сохранили ожидаемое состояние. Временная БД удалена, тестовые контейнеры остановлены, основной тестовый том сохранён.
-
-На PostgreSQL проверены фильтр вместе с двумя страницами, одинаковые UTC-даты и точный порядок ID, пустая страница и `422` для неверных границ. На заполненных историях двух пользователей запросы без JWT, с неверным или истёкшим JWT, а также с правильно подписанным токеном без `exp` вернули `401` и сохранили обе истории. После успешного удаления своей истории контейнеры были пересозданы с тем же томом: удалённые записи не появились, история другого пользователя сохранилась. Счётчики и квантили `/stats` проверены; после перезапуска статистика процесса сбросилась.
-
-В конце проверки остановлены только тестовые контейнеры, том сохранён. Локальный протокол: `outputs/followup-compose-validation.json`.
-
-В тестах истории используются заданные UTC-даты без `sleep` и текущего времени. Один сценарий совмещает фильтрацию, две страницы, совпадающие даты и проверку точного порядка ID. Границы дат включительные.
-
-`tests/test_service_auth.py` заполняет историю двух пользователей и сравнивает её до и после запросов без JWT, с неверным и истёкшим токеном. Отдельный тест проверяет, что даже правильно подписанный токен без `exp` возвращает `401` и сохраняет обе истории. Затем проверяется успешное удаление: соединения закрываются, создаётся новое приложение с той же файловой БД; удаление сохраняется, а чужая история остаётся. `tests/test_model_api.py` проверяет наличие схем запросов, ответов и JWT в OpenAPI. Все эти проверки используют временную SQLite и синтетическую модель, поэтому не меняют рабочую историю и не требуют PTB-XL.
-
-## Вклад участников и сдача
-
-| Участник | Работа |
+| Таблица | Содержимое |
 |---|---|
-| Мария Павленко | Подключение сохранённой модели, `/forward`, `/info`, схемы запросов и ответов, Swagger |
-| Ульяна Шелегова | SQLAlchemy, сохранение предсказаний, фильтрация и пагинация истории, миграции Alembic |
-| Ирина Ахмадулина | Регистрация, JWT, привязка истории к пользователю, защищённое удаление истории |
-| Алексей Воронов | Docker Compose, запуск без root, `.dockerignore`, `/health`, `/stats`, mypy, общие проверки и инструкция запуска |
+| `users` | ID, нормализованный email, хеш пароля |
+| `predictions` | Владелец, дата, версия модели, частота, порог, верхняя метка и хеш входного сигнала |
+| `prediction_labels` | Вероятность, признак прохождения порога и порядок каждой метки предсказания |
+| `alembic_version` | Текущая ревизия схемы, служебная таблица Alembic |
 
-Для сдачи нужен общий PR с перечислением участников и их вклада. Один участник отправляет общую ссылку на PR команды. Дополнительно каждый участник индивидуально прикрепляет эту ссылку в системе своей группы курса «Инструменты разработки»: BASE в `peer-reviewer.pro`, PRO в `Akhcheck`. Перед сдачей команда проверяет запуск, примеры запросов и описание своей части. PR вливается без squash, чтобы сохранить авторство коммитов.
+SQLAlchemy связывает прогнозы с пользователями и метками. Сам сигнал в историю не записывается. В [.dockerignore](../.dockerignore) исключены секреты и локальные артефакты; [Dockerfile](../Dockerfile) задаёт `USER 10001:10001` для target `service`, который использует Compose.
+
+## Старая история и безопасное обновление
+
+На чистой БД `alembic upgrade head` создаёт таблицы без пользователей и прогнозов. Первые данные появляются через `/register` и `/forward`; отдельное заполнение БД не используется. Контейнер автоматически применяет миграции перед стартом Uvicorn.
+
+У старых анонимных записей владелец не был записан. Миграции сохраняют их ID, даты, поля и связанные вероятности с `user_id=NULL`. Они остаются только в БД, не видны в личной истории и не удаляются через пользовательский `DELETE /history`. Новые вызовы `/forward` всегда получают владельца из JWT.
+
+Исправленная `4ffc023ebf3c` поддерживает переход заполненной `0001_create_predictions`. Ревизия `b91a6f2d8e40` обновляет также базы, где прежняя `4ffc023ebf3c` уже создала `NOT NULL`. Владельцы не назначаются по догадке. Откат к `NOT NULL` при наличии анонимных строк останавливается с объяснением; откат, теряющий сведения о владельцах заполненной БД, также заблокирован.
+
+Для обновления ранее использованного проекта сохраняются его прежнее имя, `.env` и том. Резервная копия формируется в контейнере и копируется на хост без бинарного перенаправления PowerShell:
+
+```powershell
+docker compose -p $Project stop api
+docker compose -p $Project up -d --wait db
+docker compose -p $Project exec -T db pg_dump -U ecg -d ecg -F c -f /tmp/ecg-before-upgrade.dump
+docker compose -p $Project cp db:/tmp/ecg-before-upgrade.dump outputs/ecg-before-upgrade.dump
+docker compose -p $Project build api
+docker compose -p $Project run --rm api alembic upgrade head
+docker compose -p $Project up -d --wait api
+```
+
+Эта последовательность относится к обновлению существующей БД. Обычная остановка ручного демопроекта сохраняет данные:
+
+```powershell
+docker compose -p $Project down
+```
+
+Флаг `-v` удаляет том и в этом сценарии не используется.
+
+## Как проходит предсказание
+
+1. [main.py](../service/main.py) создаёт приложение, загружает модель один раз и подключает маршруты.
+2. [schemas.py](../service/schemas.py) описывает запрос и ответ. Pydantic проверяет конечность чисел, размер 1000 x 12 и частоту 100 Гц.
+3. [routes.py](../service/routes.py) получает пользователя через `Depends(current_user)` и сессию через `Depends(get_db)`. [auth.py](../service/auth.py) проверяет JWT и наличие пользователя; [db.py](../service/db.py) закрывает сессию после запроса.
+4. `predict_signal` в [baseline.py](../src/ecg_ptbxl/baseline.py) извлекает 48 признаков и обращается к обученной LR.
+5. [predictions.py](../service/predictions.py) создаёт ORM-записи и делает `commit`; [history.py](../service/history.py) фильтрует их по текущему владельцу.
+
+## Дополнения BASE
+
+| Дополнение | Код | Проверка |
+|---|---|---|
+| 1. Разделение модулей и `Depends` | [main.py](../service/main.py), [routes.py](../service/routes.py), [schemas.py](../service/schemas.py), [auth.py](../service/auth.py), [db.py](../service/db.py), [predictions.py](../service/predictions.py) | [test_model_api.py](../tests/test_model_api.py), [test_service_auth.py](../tests/test_service_auth.py): схемы, авторизация, прогноз и запись |
+| 2. Миграции и конфигурация | [alembic/](../alembic/), [.env.example](../.env.example), [ORM](../service/models.py) | [test_history.py](../tests/test_history.py), [test_legacy_migration.py](../tests/test_legacy_migration.py): чистая БД, обновление старой истории и соответствие ORM |
+| 3. Гигиена Docker | [.dockerignore](../.dockerignore), [USER в target service](../Dockerfile), [Compose](../compose.yaml) | [Проверка `id -u`](#пользователь-контейнера-миграции-и-таблицы) и Compose-прогон от 24.12.2026 |
+| 4. Тесты API | [pytest в pyproject.toml](../pyproject.toml), [TestClient](../tests/test_model_api.py) | [test_model_api.py](../tests/test_model_api.py), [test_auth.py](../tests/test_auth.py), [test_service_auth.py](../tests/test_service_auth.py): `/info`, `422`, `401`, основной сценарий |
+| 5. Фильтрация и пагинация | [history.py](../service/history.py): фильтры, сортировка, `limit/offset` | [test_history.py](../tests/test_history.py): две страницы, равные UTC-даты, точные ID, неверные границы и пустой результат |
+| 6. Защищённое изменение БД | [JWT](../service/auth.py) и [DELETE /history](../service/history.py) | [test_service_auth.py](../tests/test_service_auth.py): отказ сохраняет обе истории, удаляется только своя, результат сохраняется после нового приложения |
+
+`GET /stats` выполнен дополнительно по пункту программных проектов PRO. Счётчики, ограниченное окно измерений, квантили и обработка ошибок покрыты [test_stats.py](../tests/test_stats.py); эта возможность не является седьмым дополнением BASE.
+
+## Автоматические проверки и протокол
+
+Проверки сервиса и миграций обходятся без Torch:
+
+```powershell
+uv sync --locked --extra service --no-group train
+uv run --locked --extra service --no-group train pytest -q tests/test_auth.py tests/test_history.py tests/test_model_api.py tests/test_service_auth.py tests/test_stats.py tests/test_legacy_migration.py
+uv run --locked --extra service --no-group train ruff check .
+uv run --locked --extra service --no-group train ruff format --check .
+uv run --locked --extra service --no-group train mypy
+```
+
+Полный набор включает проверки CNN и использует группу `train` по умолчанию:
+
+```powershell
+uv sync --locked --extra service
+uv run --locked --extra service pytest -q
+```
+
+В автоматическом прогоне 24.12.2026 на коде, вошедшем в `main` (`5403a0a`), прошли 53 проверки сервиса и миграций и 87 тестов всего. Ruff, проверка форматирования и mypy для сервиса и миграций завершились без ошибок. Эти числа относятся к указанной ревизии; команды показывают результат текущей копии.
+
+Compose-прогон от 24.12.2026 подтвердил реальные ответы API, UID `10001`, схемы ошибок, нормализацию `EXAMPLE.COM`, JWT, пагинацию, удаление и повторный запуск с PostgreSQL. Для ЭКГ №9 разница с локальной моделью была менее `1.6e-15`. Проверены оба пути миграции: прежняя `4ffc` с `NOT NULL` и отдельная заполненная `0001`; исходные анонимные записи сохранились. Сценарии сохранности данных доступны в [тестах сервиса](../tests/test_service_auth.py) и [миграций](../tests/test_legacy_migration.py), общие команды проверок описаны в [CI](../.github/workflows/ci.yml).
+
+## Вклад и сдача
+
+| Участник | Исходный PR | Часть ЧП4 |
+|---|---|---|
+| Мария Павленко | [#6](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/6) | Подключение сохранённой LR, `/forward`, `/info`, схемы запросов и ответов, Swagger |
+| Ульяна Шелегова | [#14](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/14) | SQLAlchemy, история, фильтры, пагинация и Alembic |
+| Ирина Ахмадулина | [#17](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/17) | Регистрация, JWT, личная история и защищённое удаление |
+| Алексей Воронов | [#15](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/15) | Compose, запуск без root, `.dockerignore`, `/health`, `/stats`, mypy и общие проверки |
+
+Поздние интеграционные доработки Алексея находятся в [#19](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/19): стабильные проверки истории, разделение схем и маршрутов, проверка наличия `sub`/`exp` в JWT, нормализация входа, схемы ошибок, сохранение старой истории и обновление инструкции.
+
+Для команды BASE ссылка на общий PR прикрепляется каждым участником в `peer-reviewer.pro`. Общий PR содержит состав команды и вклад участников. Статус ревью материалов командой: ожидается.

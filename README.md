@@ -98,73 +98,61 @@
 
 ## Чекпоинт 4
 
-Сервис FastAPI принимает ЭКГ, возвращает прогноз логистической регрессии из ЧП3 и сохраняет его в личной истории пользователя. Используется модель на 48 признаках `logreg-stat48-v1`, файл `models/baseline.pkl`. Расширенная LR и CNN не заменяют модель сервиса автоматически. Модель и исходные сигналы в Git не хранятся.
+Сервис FastAPI принимает ЭКГ, возвращает прогноз обученной модели и сохраняет его в личной истории пользователя. На входе 1000 отсчётов по 12 отведениям при частоте 100 Гц. На выходе пять вероятностей, выбранные метки и версия модели `logreg-stat48-v1`. В сервис подключена логистическая регрессия на 48 признаках из ЧП3.
 
-Для первого запуска подготовьте данные и файл модели:
+Вся команда учится в BASE. Итоговая сдача объединяет работу четырёх участников:
 
-```bash
-uv sync --locked --extra service
-uv run --extra service python scripts/download_checkpoint2.py
-uv run --extra service jupyter lab
-```
+| Участник | Вклад в сервис | Исходный PR |
+|---|---|---|
+| Мария Павленко, [norightt](https://github.com/norightt) | Загрузка модели, `/forward`, `/info`, схемы запросов и ответов, Swagger, первые API-тесты | [№6](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/6) |
+| Ульяна Шелегова, [UlyShel](https://github.com/UlyShel) | SQLAlchemy, сохранение прогнозов, история, фильтры, пагинация и первоначальные миграции Alembic | [№14](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/14) |
+| Ирина Ахмадулина, [AIrina234](https://github.com/AIrina234) | Регистрация пользователей, JWT, личная история и защищённое удаление | [№17](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/17) |
+| Алексей Воронов, [Icemist](https://github.com/Icemist) | Docker Compose, запуск без root, `.dockerignore`, `/health`, `/stats`, mypy, CI, общие проверки и инструкция | [№15](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/15) |
 
-Выполните `notebooks/ML_baseline.ipynb`: он обучит модель на тренировочных фолдах и сохранит `models/baseline.pkl`. Если файл уже получен в ЧП3, используйте его. Загрузчик скачивает `records100` и метаданные PTB-XL; `records500` не требуется.
+После объединения Алексей оформил разделение API на модули, проверку наличия `sub` и `exp`, одинаковую обработку email при регистрации и входе, схемы ошибок и перенос старой анонимной истории. Эти исправления и дополнительные тесты собраны в [PR №19](https://github.com/Icemist/hse-ai-2026-ecg-ptbxl/pull/19).
 
-Запуск API и PostgreSQL:
+Реализованы все шесть дополнений BASE: разделение модулей и `Depends`, Alembic и настройки, гигиена Docker, API-тесты, фильтрация с пагинацией и защищённое изменение БД. [Таблица с кодом и проверками](docs/checkpoint4.md#дополнения-base) находится в итоговой инструкции. `/stats` добавлен сверх этих шести пунктов; такой маршрут указан в требованиях PRO.
 
-```bash
-cp .env.example .env
-# Заполните JWT_SECRET и POSTGRES_PASSWORD в .env.
-# Для каждого значения: python -c "import secrets; print(secrets.token_urlsafe(32))"
-docker compose up --build -d --wait
-```
+[Полная инструкция и ручная проверка](docs/checkpoint4.md) связывают запуск, запросы, ожидаемые ответы и устройство сервиса. В конце описан порядок командного ревью и сдачи общей ссылки в `peer-reviewer.pro`.
 
-Контейнер API работает от пользователя с UID 10001, читает модель из тома только для чтения и выполняет `alembic upgrade head` перед запуском. Данные PostgreSQL сохраняются в отдельном томе. На чистой БД пользователей и прогнозов нет: `/register` создаёт пользователя, `/forward` сохраняет первый прогноз. Отдельная команда миграций после запуска БД: `docker compose run --rm api alembic upgrade head`.
-
-При обновлении версии без JWT прежние анонимные прогнозы сохраняются с неизвестным владельцем и остаются только в БД. Личная история и её удаление работают с записями текущего пользователя. Новые прогнозы всегда привязаны к пользователю из JWT.
-
-Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs). Проверка готовности:
+Для первого расчёта модели используются данные `records100` и ноутбук `notebooks/ML_baseline.ipynb`:
 
 ```bash
-curl http://localhost:8000/health
-curl http://localhost:8000/info
-curl http://localhost:8000/stats
+uv sync --locked --extra service --no-group train
+uv run --locked --extra service --no-group train python scripts/download_checkpoint2.py
+uv run --locked --extra service --no-group train jupyter lab
 ```
 
-Для `/health` ожидается код `200` и ответ:
+Полный запуск ноутбука сохраняет `models/baseline.pkl`. Готовый файл из ЧП3 подходит для запуска сервиса; для контейнера API достаточно этого артефакта. Исходные сигналы нужны также для подготовки примера запроса. Веса и данные остаются локальными.
+
+Команды ниже рассчитаны на PowerShell и корень репозитория. При отсутствии `.env` создаётся файл с двумя случайными секретами. Существующий `.env` продолжает использоваться с прежними значениями.
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) {
+    $jwtSecret = uv run --locked --extra service --no-group train python -c "import secrets; print(secrets.token_urlsafe(32))"
+    $postgresPassword = uv run --locked --extra service --no-group train python -c "import secrets; print(secrets.token_urlsafe(32))"
+    @("JWT_SECRET=$jwtSecret", "POSTGRES_PASSWORD=$postgresPassword", "MODEL_FILE=./models/baseline.pkl") | Set-Content -LiteralPath .env -Encoding ascii
+}
+docker compose -p ecg-checkpoint4-demo up --build -d --wait
+curl.exe http://localhost:8000/health
+```
+
+Compose запускает API и PostgreSQL. API работает с UID 10001, читает модель из тома только для чтения и применяет `alembic upgrade head` перед запуском. История хранится в отдельном томе PostgreSQL. Swagger доступен по адресу [http://localhost:8000/docs](http://localhost:8000/docs).
+
+Для `/health` ожидается код `200`:
 
 ```json
 {"status":"ok","model_version":"logreg-stat48-v1"}
 ```
 
-Для `/forward`, просмотра и удаления истории нужен JWT. Пример для Bash, в PowerShell используйте `curl.exe`:
+В [сценарии регистрации и входа](docs/checkpoint4.md#пользователи-и-токены) токен первого пользователя сохраняется в `$TokenA`. Пример запроса к модели:
 
-```bash
-curl -X POST http://localhost:8000/register \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"demo@example.com","password":"local-demo-password"}'
-curl -X POST http://localhost:8000/token \
-  --data-urlencode 'username=demo@example.com' \
-  --data-urlencode 'password=local-demo-password'
+```powershell
+uv run --locked --extra service --no-group train python scripts/export_api_example.py --ecg-id 9 --output outputs/api_request.json
+curl.exe -i -X POST http://localhost:8000/forward -H "Authorization: Bearer $TokenA" -H "Content-Type: application/json" --data-binary "@outputs/api_request.json"
 ```
 
-На новой БД регистрация возвращает `201` и `{"id":1,"email":"demo@example.com"}`. Повторный email даёт `409`. Успешный вход возвращает `200` и `{"access_token":"<выданный JWT>","token_type":"bearer"}`. Скопируйте значение `access_token` в переменную `TOKEN`.
-
-После получения токена через `/token` подготовьте и отправьте пример ЭКГ:
-
-```bash
-uv run --extra service python scripts/export_api_example.py --output outputs/api_request.json
-curl -X POST http://localhost:8000/forward \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data-binary @outputs/api_request.json
-```
-
-В `$TOKEN` укажите `access_token` из ответа `/token`. Для подготовки примера нужны локальные данные `records100`.
-
-Успешный `/forward` возвращает `200`, версию модели, пять вероятностей в `probabilities`, список `labels` и `threshold=0.5`. Значения зависят от ЭКГ. Неверный размер сигнала даёт `422`; отсутствующий, неверный или истёкший JWT даёт `401`.
-
-Проверенный пример для ЭКГ №9, вероятности округлены:
+Успешный ответ имеет код `200`. Для проверенной модели и ЭКГ №9 он выглядит так, вероятности округлены:
 
 ```json
 {
@@ -175,20 +163,9 @@ curl -X POST http://localhost:8000/forward \
 }
 ```
 
-При повторном обучении вероятности могут отличаться.
+При повторном обучении вероятности могут отличаться. Неверный размер сигнала возвращает `422`, отсутствующий или недействующий JWT возвращает `401`.
 
-Команды проверок:
-
-```bash
-uv run --extra service pytest -q
-uv run --extra service ruff check .
-uv run --extra service ruff format --check .
-uv run --extra service mypy
-```
-
-Полный пример запросов, фильтрация истории, миграции, обработка `/forward` по модулям и вклад участников: [docs/checkpoint4.md](docs/checkpoint4.md). Остановка с сохранением БД: `docker compose down`.
-
-Для сдачи каждый участник прикрепляет ссылку на общий PR: BASE в `peer-reviewer.pro`, PRO в `Akhcheck`. В PR перечислены участники и вклад каждого; перед сдачей команда проверяет свою часть и готовит объяснение работы сервиса.
+Остановка `docker compose -p ecg-checkpoint4-demo down` сохраняет том БД. После повторного запуска история остаётся, а счётчики `/stats` начинают отсчёт заново. Порядок проверки двух пользователей, удаления и перезапуска приведён в [ручном сценарии](docs/checkpoint4.md).
 
 ## 🎯 Метрики
 
